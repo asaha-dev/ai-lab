@@ -1,0 +1,46 @@
+# Friendly local names for the lab's local servers, all on one port.
+#
+#   caddy run --config infra/local/Caddyfile
+#
+# Browsers resolve any *.localhost name to this machine, so no hosts-file
+# changes are needed. Port 8080 avoids needing root for port 80. Everything
+# binds to 127.0.0.1, so nothing is reachable from other machines.
+{
+	auto_https off
+	admin off
+	default_bind 127.0.0.1
+}
+
+http://localhost:8080 {
+	header Content-Type "text/html; charset=utf-8"
+	respond <<HTML
+		<!doctype html><title>Local lab</title>
+		<style>body{font:16px/1.6 system-ui,sans-serif;margin:2rem}</style>
+		<h1>Local lab</h1>
+		<ul>
+		<li><a href="http://landscape.localhost:8080/">landscape</a>: the landscape page (and its deal intake queue)</li>
+		<li><a href="http://data.localhost:8080/">data</a>: Datasette, read-only, over the SQLite stores</li>
+		<li><a href="http://graph.localhost:8080/">graph</a>: Neo4j Browser, when Docker is running</li>
+		<li><a href="http://ollama.localhost:8080/">ollama</a>: the Ollama API</li>
+		</ul>
+		HTML 200
+}
+
+http://landscape.localhost:8080 {
+	reverse_proxy 127.0.0.1:8765
+}
+
+http://data.localhost:8080 {
+	reverse_proxy 127.0.0.1:8001
+}
+
+http://graph.localhost:8080 {
+	reverse_proxy 127.0.0.1:7474
+}
+
+# Ollama accepts only local Host headers, so pass its own address upstream.
+http://ollama.localhost:8080 {
+	reverse_proxy 127.0.0.1:11434 {
+		header_up Host 127.0.0.1:11434
+	}
+}
