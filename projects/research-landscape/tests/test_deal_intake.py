@@ -94,6 +94,13 @@ def test_parse_money(text: str, millions: str, currency: str) -> None:
     assert parse_money("undisclosed terms") is None
 
 
+def test_parse_money_refuses_fragments_without_a_unit() -> None:
+    # Regression: "$2" cut from "$2.6 billion" was stored as $0.000002 million.
+    assert parse_money("$2") is None
+    assert parse_money("$2 upfront") is None
+    assert parse_money("$250,000") == parse_money("$0.25 million")
+
+
 def test_resolve_party_names() -> None:
     assert resolve("Acme Pharmaceuticals, Inc.", ORGS) is ORGS["acme"]
     assert resolve("NovaMind", ORGS) is ORGS["novamind"]
@@ -343,3 +350,11 @@ def test_queue_link_only_in_local_builds() -> None:
     data = load_dataset()
     assert "queue.html" not in render(data, {}, TODAY)
     assert "queue.html" in render(data, {}, TODAY, local=True)
+
+
+def test_long_partner_names_still_make_valid_ids() -> None:
+    from research_landscape.deals import _slug
+
+    # Regression: the cut landed on a hyphen and produced "...-chemical--2026".
+    slug = _slug("CAS, a division of the American Chemical Society")
+    assert not slug.endswith("-") and "--" not in slug and len(slug) <= 40

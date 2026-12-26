@@ -126,6 +126,7 @@ def quote_found(quote: str, text: str) -> bool:
 
 _CURRENCY = {"us$": "USD", "$": "USD", "usd": "USD", "€": "EUR", "eur": "EUR"}
 _CURRENCY |= {"£": "GBP", "gbp": "GBP", "chf": "CHF"}
+MIN_BARE_AMOUNT = 10_000  # smallest amount accepted without a unit
 _UNIT = {"billion": 1000, "bn": 1000, "b": 1000, "million": 1, "mn": 1, "m": 1}
 _MONEY = re.compile(
     r"(?P<cur>US\$|\$|€|£|USD|EUR|GBP|CHF)\s?(?P<num>\d[\d,]*(?:\.\d+)?)"
@@ -141,6 +142,10 @@ def parse_money(text: str) -> Money | None:
         return None
     number = Decimal(match["num"].replace(",", ""))
     unit = (match["unit"] or "").lower()
+    if not unit and number < MIN_BARE_AMOUNT:
+        # "$2" with no unit is almost always a fragment of "$2.6 billion";
+        # refusing it makes the check flag the field instead of storing $2.
+        return None
     millions = number * _UNIT[unit] if unit else number / 1_000_000
     return Money(millions=millions, currency=_CURRENCY[match["cur"].lower()])
 
@@ -166,7 +171,8 @@ def resolve(name: str, orgs: Mapping[str, Org]) -> Org | None:
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "partner"
+    # Cut before stripping, so a cut that lands on a hyphen cannot leave "--".
+    return re.sub(r"[^a-z0-9]+", "-", text.lower())[:40].strip("-") or "partner"
 
 
 # --- dates ------------------------------------------------------------------------
