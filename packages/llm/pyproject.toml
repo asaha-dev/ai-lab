@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lab-llm"
+version = "0.1.0"
+description = "Model-agnostic harness for structured LLM tasks: budgets, caching, fallback and OpenTelemetry traces."
+requires-python = ">=3.12"
+dependencies = [
+    "openai>=3.76.1",
+    "opentelemetry-api>=1.46.2",
+    "opentelemetry-sdk>=1.46.2",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+]
+
+[project.optional-dependencies]
+# Export traces to any OTLP receiver (MLflow, Jaeger, a Collector, a cloud trace service).
+otlp = [
+    "opentelemetry-exporter-otlp-proto-http>=1.46.2",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+lab_llm = ["py.typed"]

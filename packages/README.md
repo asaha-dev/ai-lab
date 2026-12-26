@@ -10,6 +10,7 @@ Reusable libraries with explicit interfaces and independent tests. Each data pro
 | `lab_publications` | publications: canonical identifiers, deduplicated store, embeddings index, and Europe PMC, OpenAlex, PubMed, arXiv and Semantic Scholar adapters |
 | `lab_releases` | technology releases from GitHub and RSS feeds |
 | `lab_industry` | curated organisations, deals, assets, compute and regulatory events |
+| `lab_llm` | model-agnostic harness for structured LLM tasks: budgets, caching, validation, fallback and OpenTelemetry traces |
 
 Publications are deduplicated on exact identifiers only (DOI, PMID, PMCID, arXiv, OpenAlex, Semantic Scholar, Europe PMC). When a record's identifiers point at two existing publications, the store reports a conflict instead of merging them; titles are never used to merge.
 

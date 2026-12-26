@@ -22,6 +22,8 @@ jobs:
           uv run mypy packages/storage/src packages/datasets/src/lab_datasets/http.py
           packages/biomedical/src packages/publications/src packages/releases/src packages/industry/src
           projects/research-landscape/src experiments/bio-rl/src
+      # opentelemetry is a namespace package; datasets/ shadowing does not affect lab_llm.
+      - run: uv run mypy --namespace-packages packages/llm/src
       - run: uv run --all-packages pytest -q
 
       - run: docker compose -f infra/local/compose.yaml up -d --wait
