@@ -17,6 +17,7 @@ dependencies = [
     "pydantic>=2.14.3",
     "pyyaml>=6.0.3",
     "streamlit>=1.35.0",
+    "lab-llm",
 ]
 
 [tool.uv.sources]
@@ -25,6 +26,7 @@ lab-industry = { workspace = true }
 lab-publications = { workspace = true }
 lab-releases = { workspace = true }
 lab-storage = { workspace = true }
+lab-llm = { workspace = true }
 
 [tool.uv.build-backend]
 module-name = "research_landscape"

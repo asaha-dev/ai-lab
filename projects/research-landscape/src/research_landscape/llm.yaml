@@ -1,0 +1,38 @@
+# Harness configuration for the Research Landscape model tasks.
+# state_dir is set by the CLI to state/llm under LAB_DATA_ROOT.
+# LAB_LLM_BASE_URL overrides the endpoint, e.g. a LiteLLM gateway or vLLM on a GPU.
+project: research-landscape
+state_dir: unused
+endpoint:
+  base_url: http://127.0.0.1:11434/v1   # local Ollama
+  timeout_seconds: 600                  # CPU inference on a long page is slow
+  max_concurrency: 1
+models:
+  gemma3:4b: {provider: ollama}
+  qwen3:4b: {provider: ollama}
+  qwen2.5:7b: {provider: ollama}
+  qwen3:4b-instruct: {provider: ollama}
+tasks:
+  deal-extract:                 # single mode: one extractor, with a fallback
+    models: [gemma3:4b, qwen3:4b]
+    max_output_tokens: 1200
+    attempts_per_model: 2
+  # Panel mode: two extractors from different model families read the page
+  # independently, and a third model chooses per field. Change a role here.
+  deal-extract-a:
+    models: [gemma3:4b]
+    max_output_tokens: 1200
+    attempts_per_model: 2
+  deal-extract-b:
+    models: [qwen2.5:7b]
+    max_output_tokens: 1200
+    attempts_per_model: 2
+  deal-critic:                  # sees page + both candidates: needs >4k context
+    models: [qwen3:4b-instruct]
+    max_output_tokens: 1200
+    attempts_per_model: 2
+budget:
+  window_days: 30
+  max_cost_usd: 0          # local models only; paid models are refused
+telemetry:
+  exporter: jsonl

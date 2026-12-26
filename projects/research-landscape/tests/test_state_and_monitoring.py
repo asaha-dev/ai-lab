@@ -278,3 +278,67 @@ def test_axis_queries_are_validated_when_profiles_load() -> None:
         load_profiles("axes:\n  x:\n    pubmed: {mesh_terms: []}\n")
     with pytest.raises(ValueError, match="arXiv"):
         load_profiles("axes:\n  x:\n    arxiv: {}\n")
+
+
+def test_backfill_window_leaves_watermarks_alone(stores: Any) -> None:
+    publications, _, state = stores
+    org = Org(
+        id="gsk",
+        name="GSK",
+        short="GSK",
+        group="pharma",
+        segment="x",
+        affiliations=["GSK"],
+    )
+    epmc = FakeAffiliationSource(
+        [rec(Source.EUROPEPMC, "MED/1", {Scheme.PMID: "1", Scheme.DOI: "10.1000/a"})]
+    )
+    clients = {Source.EUROPEPMC: epmc}
+    refresh(
+        [org],
+        clients,
+        publications,
+        state,
+        default_start=date(2026, 11, 26),
+        today=TODAY,
+    )
+    backfill = (date(2024, 11, 1), date(2026, 11, 26))
+    refresh(
+        [org],
+        clients,
+        publications,
+        state,
+        default_start=date(2026, 11, 26),
+        today=TODAY,
+        window=backfill,
+    )
+    assert epmc.windows[1] == backfill
+    assert state.fetched_to("gsk", Source.EUROPEPMC) == TODAY  # unchanged
+    assert publications.count() == 1  # the overlap merged, not duplicated
+
+
+class DatedFeeds:
+    def entries(self, feeds: list[Any]) -> Iterator[Release]:
+        for rid, published in [
+            ("rss:00000000000000a1", date(2026, 12, 20)),
+            ("rss:00000000000000a2", date(2025, 1, 1)),  # old archive item
+            ("rss:00000000000000a3", None),  # undated: kept
+        ]:
+            yield release(rid).model_copy(update={"published": published})
+
+
+def test_monitor_drops_dated_items_older_than_the_window(stores: Any) -> None:
+    publications, releases, state = stores
+    axes = {
+        "strategic_landscape": AXES["strategic_landscape"].model_copy(
+            update={"keywords": []}
+        )
+    }
+    report = run(
+        axes, clients(feeds=DatedFeeds()), publications, releases, state, TODAY, 30
+    )
+    assert report.fetched == {"strategic_landscape": 2}
+    assert {c.item_id for c in state.candidates()} == {
+        "rss:00000000000000a1",
+        "rss:00000000000000a3",
+    }

@@ -98,6 +98,11 @@ class Runner:
         url = urlsplit(config.endpoint.base_url)
         self._server = (url.hostname or "", url.port)
 
+    @property
+    def tracer(self) -> trace.Tracer:
+        """The run's tracer, so callers can nest agent spans around runs."""
+        return self._tracer
+
     async def run[In, Out: BaseModel](
         self, task: Task[In, Out], items: Sequence[tuple[str, In]]
     ) -> list[Result[Out]]:

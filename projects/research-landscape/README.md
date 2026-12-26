@@ -34,7 +34,7 @@ The application owns its configuration and review state. Publications, technolog
 Paths are relative to `LAB_DATA_ROOT`.
 
 - **Curated facts** change only through review. Each record is validated against a schema, so a malformed edit fails loudly instead of breaking the page.
-- **Publications** are refreshed per organisation from Europe PMC and OpenAlex. Each run starts 14 days before the previous run's end, so late-indexed papers are still caught. A paper found by several sources is stored once, with each source's record kept as provenance.
+- **Publications** are refreshed per organisation from Europe PMC and OpenAlex. Each run starts 14 days before the previous run's end, so late-indexed papers are still caught. A paper found by several sources is stored once, with each source's record kept as provenance. A backfill (`--from`/`--to`) fetches exactly the given window and leaves the watermarks alone, so filling in history never moves the point the weekly run continues from.
 - **Monitoring** runs the axes in `src/research_landscape/monitoring/profiles.yaml`. Every fetched item is stored in its data product; items that pass an axis's keyword filter become review candidates, and every fetched id is marked seen so it is not proposed twice. A source that fails is logged and skipped; the rest of the run continues.
 - **The page** is rendered from the curated records and the stored publications by `research_landscape.report`, a pure function over a Jinja template. It loads nothing from the network and shows every section when JavaScript is off.
 
@@ -45,13 +45,33 @@ From the repository root, with optional API settings loaded from `$LAB_DATA_ROOT
 ```bash
 uv sync --all-packages
 uv run research-landscape validate                    # check the curated data
-uv run research-landscape publications --org insilico --since 2024-11-01
-uv run research-landscape monitor                     # literature and release monitoring
+uv run research-landscape publications --since 2026-11-26   # first run: start date
+uv run research-landscape publications                # later runs: continue from watermarks
+uv run research-landscape publications --from 2024-11-01 --to 2026-11-26 [--org roche]  # backfill
+uv run research-landscape monitor --days 30           # literature and release monitoring (default 14 days)
 uv run research-landscape build                       # render the HTML page
 uv run streamlit run projects/research-landscape/src/research_landscape/monitoring/review.py
 ```
 
-If a source is down, `publications` stops with a message and exit code 1; finished windows are kept and the failed one resumes on the next run. `monitor` skips failing sources and returns 1 only when nothing was fetched. Feeds return their whole archive, not a recent window, so the first run against a new feed queues its back catalogue for review.
+If a source is down, `publications` stops with a message and exit code 1; finished windows are kept and the failed one resumes on the next run. `monitor` skips failing sources and returns 1 only when nothing was fetched. Many feeds return their whole archive and arXiv returns its latest matches whatever their age, so dated items older than `--days` are dropped before storage; undated items are kept. Both commands print how many requests they sent to each host. Requests are spaced per source (arXiv 3 s, Semantic Scholar 1 s, PubMed 0.34 s or 0.11 s with a key, OpenAlex and Europe PMC 0.2 s), and 429 and 5xx responses are retried with backoff that honours `Retry-After`.
+
+## Deal intake
+
+Deals, compute clusters and regulatory events are not written by hand. A person pastes a link to a public announcement, a local model drafts the record, code checks it, and the person approves it:
+
+```bash
+uv run research-landscape deal add <url>                 # one extractor, one corrective retry
+uv run research-landscape deal add <url> --mode panel    # two extractors and a critic model
+uv run research-landscape deal add <url> --text-file page.txt   # for sites that block automated clients
+uv run research-landscape deal list                      # drafts, problems, conflicts, failed links
+uv run research-landscape deal approve <id> [--status verified]
+```
+
+The model returns each field with the sentence it came from. Code then checks that every quote appears in the page, parses amounts from the quotes into millions (the model never supplies the number), resolves party names to organisation profiles, and takes the announcement date from the URL or dateline when the page states one. A deal with the same two parties announced within two months of a known one is reconciled into it: the new link becomes another source, empty fields are filled, and differing values are recorded as conflicts rather than overwritten.
+
+In panel mode, two extractors from different model families read the page independently and a third model chooses per field; the draft records where the extractors disagreed and which one the critic kept. Each role runs in its own `invoke_agent` span. The models for each role are set in `src/research_landscape/llm.yaml`; the critic's input is the page plus two candidates, so the model server needs a context of more than 4,096 tokens.
+
+Drafts, the fetched page text and links that produced no draft (`failed.yaml`) live in `state/research-landscape/deal-drafts/` under the data root, outside the repository. `deal approve` refuses a draft that still lists problems or conflicts, writes the reviewed record into `packages/industry/data/deals.yaml`, and restores the file if the dataset no longer validates. The approved change then goes through a normal reviewed commit.
 
 ## Reuse it for your own purposes
 

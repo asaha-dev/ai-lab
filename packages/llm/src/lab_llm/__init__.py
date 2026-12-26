@@ -54,6 +54,7 @@ __all__ = [
     "Runner",
     "Task",
     "Tool",
+    "TracerProvider",
     "ToolCall",
     "ToolError",
     "Usage",

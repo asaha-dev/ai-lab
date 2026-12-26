@@ -143,9 +143,9 @@ def passes(text: str, keywords: Sequence[str]) -> bool:
 
 
 def fetch_axis(
-    axis: Axis, clients: Clients, today: date
+    axis: Axis, clients: Clients, today: date, days_back: int = DAYS_BACK
 ) -> tuple[list[SourceRecord], list[Release]]:
-    since = today - timedelta(days=DAYS_BACK)
+    since = today - timedelta(days=days_back)
     records: list[SourceRecord] = []
     releases: list[Release] = []
     if axis.arxiv:
@@ -163,6 +163,11 @@ def fetch_axis(
     feeds = [Feed(f.url, f.source, f.type) for f in axis.rss + axis.journal_rss]
     if feeds:
         releases += clients.feeds.entries(feeds)
+    # arXiv and feeds return their latest items whatever their age (many feeds
+    # return their whole archive), so dated items older than the window are
+    # dropped here. Undated items are kept: their age is unknown.
+    records = [r for r in records if r.published is None or r.published >= since]
+    releases = [r for r in releases if r.published is None or r.published >= since]
     return records, releases
 
 
@@ -173,12 +178,13 @@ def run(
     releases: ReleaseStore,
     state: LandscapeState,
     today: date,
+    days_back: int = DAYS_BACK,
 ) -> RunReport:
     report = RunReport()
     fetched: list[Item] = []
     for name, axis in axes.items():
         try:
-            records, rels = fetch_axis(axis, clients, today)
+            records, rels = fetch_axis(axis, clients, today, days_back)
         except SourceError as e:
             report.errors[name] = str(e)
             log.warning("%s: fetch error: %s", name, e)

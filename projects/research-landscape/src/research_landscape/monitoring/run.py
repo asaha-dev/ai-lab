@@ -10,7 +10,7 @@ import os
 import sys
 from datetime import date
 
-from lab_datasets.http import default_client
+from lab_datasets.http import RequestCounter, default_client
 from lab_publications import open_store as open_publications
 from lab_publications.sources.arxiv import ArxivClient
 from lab_publications.sources.pubmed import PubMedClient
@@ -20,15 +20,16 @@ from lab_releases.sources.github import GitHubClient
 from lab_releases.sources.rss import FeedClient
 from lab_storage import LocalStorage
 
-from research_landscape.monitoring import Clients, load_profiles, run
+from research_landscape.monitoring import DAYS_BACK, Clients, load_profiles, run
 from research_landscape.state import LandscapeState, state_path
 
 
-def main() -> int:
+def main(days_back: int = DAYS_BACK) -> int:
     logging.basicConfig(level=logging.WARNING, format="  %(levelname)s %(message)s")
     storage = LocalStorage()
     axes = load_profiles()
-    with default_client(timeout_s=30.0) as http:
+    counter = RequestCounter()
+    with default_client(timeout_s=30.0, counter=counter) as http:
         clients = Clients(
             arxiv=ArxivClient(http),
             pubmed=PubMedClient(
@@ -47,12 +48,15 @@ def main() -> int:
             open_releases(storage) as releases,
             LandscapeState(state_path(storage)) as state,
         ):
-            report = run(axes, clients, publications, releases, state, date.today())
+            report = run(
+                axes, clients, publications, releases, state, date.today(), days_back
+            )
     for axis, count in report.fetched.items():
         print(f"  {axis}: {count} items")
     for axis, error in report.errors.items():
         print(f"  {axis}: fetch error: {error}", file=sys.stderr)
     print(f"  new: {report.new}, queued for review: {report.candidates}")
+    print(f"  requests: {counter.summary()}")
     if report.conflicts:
         print(f"  identifier conflicts left unmerged: {report.conflicts}")
     # A feeds-only axis reports 0 items when every feed fails, so count items.
