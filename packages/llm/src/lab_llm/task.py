@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel
+
+from .tools import Tool
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,7 @@ class Task[In, Out: BaseModel]:
     system: str
     render: Callable[[In], str]
     output: type[Out]
+    tools: Sequence[Tool] = ()  # added to the tools named in the configuration
 
     def messages(self, item: In) -> list[dict[str, str]]:
         return [
@@ -35,9 +38,9 @@ class Task[In, Out: BaseModel]:
     def json_schema(self) -> dict[str, Any]:
         return self.output.model_json_schema()
 
-    def cache_key(self, model: str, item: In) -> str:
+    def cache_key(self, model: str, item: In, tools: Sequence[str] = ()) -> str:
         payload = json.dumps(
-            [self.name, self.version, model, self.messages(item)],
+            [self.name, self.version, model, self.messages(item), sorted(tools)],
             ensure_ascii=False,
             separators=(",", ":"),
         )

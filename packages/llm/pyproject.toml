@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Model-agnostic harness for structured LLM tasks: budgets, caching, fallback and OpenTelemetry traces."
 requires-python = ">=3.12"
 dependencies = [
+    "mcp>=2.4.1",
     "openai>=3.76.1",
     "opentelemetry-api>=1.46.2",
     "opentelemetry-sdk>=1.46.2",

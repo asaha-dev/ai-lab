@@ -1,7 +1,8 @@
 """OpenTelemetry tracing that follows the GenAI semantic conventions.
 
 Spans nest into an execution graph: a run contains one span per item, which
-contains one inference span per model call. Agents and subagents use
+contains one inference span per model call and one execute_tool span per tool
+call. Agents and subagents use
 `agent_span`, so a subagent's work appears as a child of the agent that
 called it. Any OTLP receiver can display the tree (MLflow, Jaeger, Phoenix, a
 cloud trace service).
@@ -47,6 +48,12 @@ PROMPT_VERSION = "gen_ai.prompt.version"
 OUTPUT_TYPE = "gen_ai.output.type"
 AGENT_NAME = "gen_ai.agent.name"
 AGENT_ID = "gen_ai.agent.id"
+TOOL_NAME = "gen_ai.tool.name"
+TOOL_CALL_ID = "gen_ai.tool.call.id"
+TOOL_TYPE = "gen_ai.tool.type"
+TOOL_DESCRIPTION = "gen_ai.tool.description"
+TOOL_ARGUMENTS = "gen_ai.tool.call.arguments"  # opt-in content
+TOOL_RESULT = "gen_ai.tool.call.result"  # opt-in content
 SYSTEM_INSTRUCTIONS = "gen_ai.system_instructions"  # opt-in content
 INPUT_MESSAGES = "gen_ai.input.messages"  # opt-in content
 OUTPUT_MESSAGES = "gen_ai.output.messages"  # opt-in content

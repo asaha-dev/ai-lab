@@ -89,6 +89,37 @@ async with open_harness(load_config(path)) as runner:
     results = await runner.run(task, [("pmid:1", "A protein language model ...")])
 ```
 
+## Tools and MCP
+
+A task can let the model call tools before it gives its final answer. A tool is a name, a description, a JSON Schema for its arguments and an async function that returns text. `function_tool` builds one from a Python function and a Pydantic argument model, and validates the arguments before the function runs. Tools come from three places, and a task only sees the ones it names:
+
+- tools passed to the `Task` itself, or to `open_harness(config, tools=[...])` for the project;
+- plugins: a separate package exposes a function in the `lab_llm.tools` entry-point group, and the project lists its name under `plugins`. Nothing loads implicitly;
+- MCP servers under `mcp_servers`, started over stdio (`command`) or reached over HTTP (`url`). Each server has an explicit `tools` allowlist, and a task refers to them as `server.tool`. Only the servers a task uses are started.
+
+```yaml
+mcp_servers:
+  trials:
+    command: uvx
+    args: [some-trials-mcp-server]
+    tools: [search_trials]     # nothing else from this server is offered
+    read_only: true
+tasks:
+  enrich:
+    models: [local-small]
+    tools: [trials.search_trials]
+    max_steps: 6               # model turns per item and model
+    max_tool_calls: 10
+    tool_timeout_seconds: 30
+    cache: false               # live data should not be reused
+```
+
+The runner loops until the model answers without tool calls, and validates that answer against the output schema as before. Each tool call becomes an `execute_tool {name}` span under the item span, with the OpenTelemetry GenAI tool attributes. Arguments and results are recorded only when `capture_content` is on. A failing, slow or unknown tool does not end the run: the error goes back to the model as the tool result and is marked on the span. Tools are read-only unless declared otherwise, and the run refuses write tools unless `budget.allow_write_tools` is set. Tool output, MCP output in particular, is treated as untrusted data and returned to the model only as a tool result.
+
+Every collaborator can be replaced through `open_harness`: `client` (any `ModelClient`), `ledger` and `cache` (for example a shared database across workers) and `provider` (an OpenTelemetry tracer provider with your own exporter). The endpoint also takes `headers` and `ca_bundle` for gateways that need them.
+
+Local small models are weak at native tool calling. On the CPU laptop, `qwen2.5:1.5b` answered without calling the tool, and `qwen3:4b` spent its whole token allowance reasoning, with or without thinking turned off. The tool loop is covered by tests with a scripted client and an in-process MCP server; using it live needs a model that calls tools reliably.
+
 ## Viewing traces
 
 `jsonl` writes spans to `state_dir/<project>/traces.jsonl`. For a trace viewer, install `lab-llm[otlp]`, set `telemetry.exporter: otlp` and point the standard `OTEL_EXPORTER_OTLP_ENDPOINT` at any OTLP receiver: a local MLflow server (`mlflow server`, which ingests the GenAI conventions), Jaeger or Arize Phoenix on a laptop, or an OpenTelemetry Collector or cloud trace service in production.

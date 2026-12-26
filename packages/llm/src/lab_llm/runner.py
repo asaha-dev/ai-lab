@@ -14,9 +14,10 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 from urllib.parse import urlsplit
 
 from opentelemetry import trace
@@ -25,9 +26,10 @@ from pydantic import BaseModel, ValidationError
 from . import telemetry as t
 from .budget import Budget, BudgetExceeded, ModelNotAllowed
 from .cache import Cache
-from .client import ChatRequest, ChatResponse, ModelClient, ModelError
+from .client import ChatRequest, ChatResponse, ModelClient, ModelError, ToolCall
 from .config import ConfigError, HarnessConfig, TaskConfig
 from .task import Task
+from .tools import Tool, ToolError, resolve_tools
 
 
 class Outcome(StrEnum):
@@ -48,10 +50,17 @@ class Result[Out: BaseModel]:
     error: str | None = None
 
 
-def _estimate_tokens(messages: list[dict[str, str]]) -> int:
+def _estimate_tokens(
+    messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
+) -> int:
     # About four characters per token for English; reservations only need to
     # be roughly right, and the ledger records the actual counts.
-    return sum(len(m["content"]) for m in messages) // 4 + 8 * len(messages)
+    chars = sum(len(str(m.get("content") or "")) for m in messages)
+    chars += sum(
+        len(json.dumps(m["tool_calls"])) for m in messages if "tool_calls" in m
+    )
+    chars += len(json.dumps(tools)) if tools else 0
+    return chars // 4 + 8 * len(messages)
 
 
 def _strip_fences(text: str) -> str:
@@ -77,8 +86,10 @@ class Runner:
         cache: Cache,
         tracer: trace.Tracer,
         clock: Callable[[], float] = time.monotonic,
+        tools: Mapping[str, Tool] | None = None,
     ) -> None:
         self.config = config
+        self._tools = dict(tools or {})  # registry: plugin, project and MCP tools
         self._client = client
         self._budget = budget
         self._cache = cache
@@ -95,6 +106,12 @@ class Runner:
             raise ConfigError(f"task {task.name!r} is not in the configuration")
         task_config = self.config.tasks[task.name]
         models = self._allowed_models(task_config)
+        tools = resolve_tools(
+            task_config.tools,
+            task.tools,
+            self._tools,
+            allow_write=self.config.budget.allow_write_tools,
+        )
         run_id = uuid.uuid4().hex
         minutes = self.config.budget.max_run_minutes
         deadline = None if minutes is None else self._clock() + minutes * 60
@@ -109,7 +126,7 @@ class Runner:
                     return Result(item_id, stop[0].outcome, error=str(stop[0]))
                 try:
                     return await self._item(
-                        task, task_config, models, run_id, item_id, item
+                        task, task_config, models, tools, run_id, item_id, item
                     )
                 except _Stop as s:
                     if not stop:
@@ -146,34 +163,58 @@ class Runner:
         task: Task[In, Out],
         task_config: TaskConfig,
         models: list[str],
+        tools: dict[str, Tool],
         run_id: str,
         item_id: str,
         item: In,
     ) -> Result[Out]:
         with self._tracer.start_as_current_span(f"item {task.name}") as span:
             span.set_attribute(t.ITEM_ID, item_id)
+            specs = [tool.spec() for tool in tools.values()] or None
             calls, error = 0, "no attempt"
             for model in models:
-                key = task.cache_key(model, item)
-                if (hit := self._cache.get(key)) is not None:
+                key = task.cache_key(model, item, list(tools))
+                if task_config.cache and (hit := self._cache.get(key)) is not None:
                     span.set_attribute(t.RESPONSE_CACHED, True)
                     span.set_attribute(t.OUTCOME, Outcome.OK.value)
                     cached = task.output.model_validate_json(hit)
                     return Result(item_id, Outcome.OK, cached, model, 0, cached=True)
-                messages = task.messages(item)
-                for attempt in range(1, task_config.attempts_per_model + 1):
+                messages: list[dict[str, Any]] = list(task.messages(item))
+                retries_left = task_config.attempts_per_model - 1
+                tool_calls_left = task_config.max_tool_calls
+                for step in range(1, task_config.max_steps + 1):
                     calls += 1
                     try:
                         response, output, invalid = await self._call(
-                            task, task_config, model, messages, run_id, attempt
+                            task, task_config, model, messages, specs, run_id, step
                         )
                     except ModelError as e:
                         error = f"{model}: {e.error_type}: {e}"
                         break  # transport retries already happened; next model
+                    if response.tool_calls:
+                        messages.append(_assistant_tool_message(response))
+                        for call in response.tool_calls:
+                            if tool_calls_left > 0:
+                                tool_calls_left -= 1
+                                content = await self._run_tool(tools, call, task_config)
+                            else:
+                                content = "error: tool call limit reached; answer now"
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": call.id,
+                                    "content": content,
+                                }
+                            )
+                        error = f"{model}: max_steps reached during tool use"
+                        continue
                     if invalid is not None:
                         error = (
                             f"{model}: invalid output: {invalid.error_count()} errors"
                         )
+                        if retries_left == 0:
+                            break
+                        retries_left -= 1
                         messages = [
                             *messages,
                             {"role": "assistant", "content": response.text},
@@ -186,24 +227,67 @@ class Runner:
                         ]
                         continue
                     assert output is not None
-                    self._cache.put(
-                        key,
-                        task=task.name,
-                        version=task.version,
-                        model=model,
-                        value=output.model_dump_json(),
-                    )
+                    if task_config.cache:
+                        self._cache.put(
+                            key,
+                            task=task.name,
+                            version=task.version,
+                            model=model,
+                            value=output.model_dump_json(),
+                        )
                     span.set_attribute(t.OUTCOME, Outcome.OK.value)
                     return Result(item_id, Outcome.OK, output, model, calls)
             span.set_attribute(t.OUTCOME, Outcome.ABSTAINED.value)
             return Result(item_id, Outcome.ABSTAINED, calls=calls, error=error)
+
+    async def _run_tool(
+        self, tools: dict[str, Tool], call: ToolCall, task_config: TaskConfig
+    ) -> str:
+        """Run one tool call. Failures become text the model can read and act on."""
+        with self._tracer.start_as_current_span(f"execute_tool {call.name}") as span:
+            span.set_attribute(t.OPERATION, "execute_tool")
+            span.set_attribute(t.TOOL_NAME, call.name)
+            span.set_attribute(t.TOOL_CALL_ID, call.id)
+            capture = self.config.telemetry.capture_content
+            if capture:
+                span.set_attribute(t.TOOL_ARGUMENTS, call.arguments)
+            tool = tools.get(call.name)
+            if tool is None:
+                return _tool_failure(span, "unknown_tool", f"no tool named {call.name}")
+            span.set_attribute(t.TOOL_TYPE, tool.kind)
+            span.set_attribute(t.TOOL_DESCRIPTION, tool.description)
+            try:
+                arguments = json.loads(call.arguments or "{}")
+                if not isinstance(arguments, dict):
+                    raise ValueError("arguments must be a JSON object")
+            except ValueError as e:
+                return _tool_failure(span, "invalid_arguments", str(e))
+            try:
+                result = await asyncio.wait_for(
+                    tool.call(arguments), task_config.tool_timeout_seconds
+                )
+            except TimeoutError:
+                return _tool_failure(span, "timeout", "the tool timed out")
+            except ToolError as e:
+                return _tool_failure(span, "tool_error", str(e))
+            except Exception as e:
+                # Tools are plugin or third-party code; one failing tool must
+                # not end the run. The failure is traced and shown to the model.
+                return _tool_failure(span, type(e).__name__, f"tool failed: {e}")
+            limit = task_config.tool_result_max_chars
+            if len(result) > limit:
+                result = result[:limit] + f"\n[truncated at {limit} characters]"
+            if capture:
+                span.set_attribute(t.TOOL_RESULT, result)
+            return result
 
     async def _call[In, Out: BaseModel](
         self,
         task: Task[In, Out],
         task_config: TaskConfig,
         model: str,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
         run_id: str,
         attempt: int,
     ) -> tuple[ChatResponse, Out | None, ValidationError | None]:
@@ -211,7 +295,7 @@ class Runner:
         call produced invalid output."""
         try:
             reservation = await self._budget.reserve(
-                model, _estimate_tokens(messages), task_config.max_output_tokens
+                model, _estimate_tokens(messages, tools), task_config.max_output_tokens
             )
         except BudgetExceeded as e:
             raise _Stop(Outcome.BUDGET_EXHAUSTED, str(e)) from e
@@ -222,6 +306,7 @@ class Runner:
             temperature=task_config.temperature,
             schema_name=task.output.__name__,
             json_schema=task.json_schema(),
+            tools=tools,
         )
         with self._tracer.start_as_current_span(
             t.inference_span_name(model), kind=trace.SpanKind.CLIENT
@@ -244,6 +329,9 @@ class Runner:
                 output_tokens=response.output_tokens,
             )
             self._response_attributes(span, response, cost)
+            if response.tool_calls:
+                span.set_attribute(t.VALIDATION, "tool_calls")
+                return response, None, None
             try:
                 output = task.output.model_validate_json(_strip_fences(response.text))
             except ValidationError as e:
@@ -302,3 +390,24 @@ def _short(error: ValidationError, limit: int = 5) -> str:
         for e in error.errors()[:limit]
     ]
     return "\n".join(lines)
+
+
+def _assistant_tool_message(response: ChatResponse) -> dict[str, Any]:
+    return {
+        "role": "assistant",
+        "content": response.text or None,
+        "tool_calls": [
+            {
+                "id": c.id,
+                "type": "function",
+                "function": {"name": c.name, "arguments": c.arguments},
+            }
+            for c in response.tool_calls
+        ],
+    }
+
+
+def _tool_failure(span: trace.Span, error_type: str, message: str) -> str:
+    span.set_attribute(t.ERROR_TYPE, error_type)
+    span.set_status(trace.StatusCode.ERROR, message)
+    return f"error: {message}"
