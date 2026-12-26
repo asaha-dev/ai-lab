@@ -8,7 +8,9 @@ holds only what is specific to this application, keyed by their ids:
   what is new;
 - cached tags from this application's taxonomy, per tagger version;
 - monitoring candidates with their review status and notes, and the ids already
-  seen, so a weekly run surfaces only new items.
+  seen, so a weekly run surfaces only new items;
+- snapshots of counts per run date (append-only, for trend views) and a derived
+  table of dated events (rebuilt on every build, for timeline views).
 """
 
 import sqlite3
@@ -26,7 +28,7 @@ from lab_storage import LocalStorage, backup_sqlite
 from research_landscape.tagging import PaperTags
 
 APPLICATION = "research-landscape"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: snapshots and events
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS publication_orgs (
@@ -60,6 +62,24 @@ CREATE TABLE IF NOT EXISTS monitor_seen (
     item_id    TEXT PRIMARY KEY,
     first_seen TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS snapshots (
+    run_date TEXT NOT NULL,         -- ISO date of the run that measured it
+    org      TEXT NOT NULL,         -- organisation id, or '*' for the whole landscape
+    metric   TEXT NOT NULL,
+    value    REAL NOT NULL,
+    PRIMARY KEY (run_date, org, metric)
+);
+CREATE TABLE IF NOT EXISTS events (
+    id        TEXT PRIMARY KEY,     -- '<kind>:<record id>'
+    date      TEXT NOT NULL,        -- ISO date, first day of the stated period
+    precision TEXT NOT NULL CHECK (precision IN ('year', 'month', 'day')),
+    kind      TEXT NOT NULL,
+    orgs      TEXT NOT NULL,        -- comma-separated organisation ids
+    title     TEXT NOT NULL,
+    source    TEXT NOT NULL,
+    record    TEXT NOT NULL         -- where the record lives
+);
+CREATE INDEX IF NOT EXISTS idx_events_date ON events(date);
 CREATE INDEX IF NOT EXISTS idx_publication_orgs_org ON publication_orgs(org);
 CREATE INDEX IF NOT EXISTS idx_candidates_axis ON monitor_candidates(axis);
 """
@@ -281,6 +301,46 @@ class LandscapeState:
                 (note, item_id),
             )
 
+    def put_snapshot(
+        self, run_date: date, rows: Iterable[tuple[str, str, float]]
+    ) -> None:
+        """Record (org, metric, value) rows for a run; rerunning a day replaces it."""
+        with self._transaction() as conn:
+            conn.executemany(
+                "INSERT INTO snapshots (run_date, org, metric, value) VALUES (?,?,?,?) "
+                "ON CONFLICT (run_date, org, metric) DO UPDATE SET value = excluded.value",
+                [(run_date.isoformat(), o, m, v) for o, m, v in rows],
+            )
+
+    def snapshots(self, org: str | None = None) -> list[tuple[str, str, str, float]]:
+        """(run_date, org, metric, value) rows, oldest first."""
+        query = "SELECT run_date, org, metric, value FROM snapshots"
+        params: tuple[str, ...] = ()
+        if org is not None:
+            query, params = query + " WHERE org = ?", (org,)
+        rows = self._conn.execute(query + " ORDER BY run_date, org, metric", params)
+        return [(r[0], r[1], r[2], float(r[3])) for r in rows]
+
+    def replace_events(self, rows: Sequence[tuple[str, ...]]) -> None:
+        """Rebuild the derived events table in one transaction."""
+        with self._transaction() as conn:
+            conn.execute("DELETE FROM events")
+            conn.executemany("INSERT INTO events VALUES (?,?,?,?,?,?,?,?)", rows)
+
+    def events(self, since: date | None = None) -> list[tuple[str, ...]]:
+        query = "SELECT * FROM events"
+        params: tuple[str, ...] = ()
+        if since is not None:
+            query, params = query + " WHERE date >= ?", (since.isoformat(),)
+        rows = self._conn.execute(query + " ORDER BY date, id", params)
+        return [tuple(r) for r in rows]
+
+    def open_candidates(self) -> int:
+        row = self._conn.execute(
+            "SELECT count(*) FROM monitor_candidates WHERE reviewed = 0"
+        ).fetchone()
+        return int(row[0])
+
     def counts(self) -> dict[str, int]:
         """Row counts per table, for migration checks."""
         tables = (
@@ -289,6 +349,8 @@ class LandscapeState:
             "publication_tags",
             "monitor_candidates",
             "monitor_seen",
+            "snapshots",
+            "events",
         )
         return {
             t: int(self._conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0])

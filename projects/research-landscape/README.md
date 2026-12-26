@@ -73,6 +73,15 @@ In panel mode, two extractors from different model families read the page indepe
 
 Drafts, the fetched page text and links that produced no draft (`failed.yaml`) live in `state/research-landscape/deal-drafts/` under the data root, outside the repository. `deal approve` refuses a draft that still lists problems or conflicts, writes the reviewed record into `packages/industry/data/deals.yaml`, and restores the file if the dataset no longer validates. The approved change then goes through a normal reviewed commit.
 
+## Timeline data
+
+Every `build` also writes two tables into `landscape.sqlite`, so a timeline page can be added later without changing how data is collected:
+
+- `snapshots` is append-only: one row per run date, organisation (or `*` for the whole landscape) and metric (`papers_total`, `papers_last_7_days`, `citations`, `deals`, `candidates_open`). Rerunning on the same day replaces that day's rows. These numbers cannot be reconstructed afterwards, which is why they are recorded on every build rather than when a page first needs them.
+- `events` is derived and rebuilt on each build: every dated deal, compute cluster, regulatory event, discontinued asset and organisation-linked paper, with its date, the precision the source gave (`year`, `month` or `day`, so "2026-03" is never shown as 1 March), the organisations involved, the first source link and where the record lives.
+
+`build --local` adds a "Processing (local)" link to the deal intake queue page; builds meant for publication leave it out.
+
 ## Reuse it for your own purposes
 
 This project is meant to be forked and adapted. You can:

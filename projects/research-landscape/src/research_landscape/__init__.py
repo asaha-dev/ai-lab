@@ -63,6 +63,12 @@ def main(argv: list[str] | None = None) -> int:
         default="single",
         help="panel: two extractors and a critic model, then the code checks",
     )
+    deal_batch = deal_commands.add_parser(
+        "batch", help="draft deals from a file of links, one per line"
+    )
+    deal_batch.add_argument("file", type=Path)
+    deal_batch.add_argument("--model", help="use only this model")
+    deal_batch.add_argument("--mode", choices=["single", "panel"], default="single")
     deal_commands.add_parser("list", help="show drafts awaiting review")
     deal_approve = deal_commands.add_parser("approve", help="approve a draft")
     deal_approve.add_argument("id")
@@ -70,6 +76,11 @@ def main(argv: list[str] | None = None) -> int:
         "--status", choices=["verified", "unverified"], help="override the status"
     )
     build = commands.add_parser("build", help="render the HTML page")
+    build.add_argument(
+        "--local",
+        action="store_true",
+        help="add links to local tools such as the deal intake queue",
+    )
     build.add_argument(
         "--output",
         type=Path,
@@ -92,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return monitor() if args.days is None else monitor(args.days)
     if args.command == "build":
-        return _build(args.output)
+        return _build(args.output, args.local)
     if args.command == "deal":
         return _deal(args)
     if args.window_to is not None and args.window_from is None:
@@ -162,7 +173,7 @@ def _publications(
     return 0
 
 
-def _build(output: Path | None) -> int:
+def _build(output: Path | None, local: bool = False) -> int:
     from lab_industry import load_dataset
     from lab_publications import open_store as open_publications
     from lab_storage import LocalStorage
@@ -181,9 +192,21 @@ def _build(output: Path | None) -> int:
             org: state.papers_for(publications, org, date.min, today)
             for org in data.orgs
         }
+        # Timeline data: snapshots cannot be recovered later, so every build
+        # records today's counts; events are derived and simply rebuilt.
+        from research_landscape import timeline
+
+        state.put_snapshot(
+            today,
+            [
+                (s.org, s.metric, s.value)
+                for s in timeline.snapshot(data, papers, state.open_candidates(), today)
+            ],
+        )
+        state.replace_events(timeline.as_rows(timeline.events(data, papers)))
     target = output or storage.results(APPLICATION) / "index.html"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(render(data, papers, today), encoding="utf-8")
+    target.write_text(render(data, papers, today, local=local), encoding="utf-8")
     print(target)
     return 0
 
@@ -196,6 +219,15 @@ def _deal(args: argparse.Namespace) -> int:
 
     from research_landscape import deal_intake
 
+    if args.deal_command == "batch":
+        lines = args.file.read_text(encoding="utf-8").splitlines()
+        urls = [u.strip() for u in lines if u.strip() and not u.startswith("#")]
+        page = deal_intake.queue(LocalStorage()).page
+        print(f"watch progress at {page}")
+        work = deal_intake.run_batch(urls, date.today(), args.model, args.mode)
+        states = [i.state for i in work.items]
+        print(", ".join(f"{states.count(s)} {s}" for s in ("drafted", "failed")))
+        return 0
     if args.deal_command == "list":
         storage = LocalStorage()
         drafts = deal_intake.load_drafts(storage)

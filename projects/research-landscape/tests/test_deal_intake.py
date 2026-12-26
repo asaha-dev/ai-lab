@@ -250,6 +250,9 @@ def test_failed_links_are_kept_until_they_succeed(
     assert deal_intake.load_failures(storage) == {
         URL: {"error": "HTTP 403: Access Denied", "date": "2026-12-26"}
     }
+    # Regression: the failures list shares the drafts folder and must not be
+    # read as a draft, which broke every extraction after the first failure.
+    assert deal_intake.load_drafts(storage) == {}
     deal_intake.clear_failure(storage, URL)
     assert deal_intake.load_failures(storage) == {}
 
@@ -312,3 +315,31 @@ def test_panel_records_disagreements_and_the_critics_choice(
         child = agents[f"invoke_agent {role}"]
         assert child.parent is not None
         assert child.parent.span_id == panel.context.span_id
+
+
+def test_queue_tracks_states_and_renders_a_refreshing_page(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from research_landscape.queue import Queue, render_queue
+
+    work = Queue(tmp_path / "queue.json", tmp_path / "queue.html")
+    assert work.add(["https://a.example/1", "https://b.example/2"]) == 2
+    first, second = work.items
+    first.state, first.draft, first.seconds = "drafted", "acme-novamind-2026", 41.0
+    second.state, second.error = "failed", "HTTP 403"
+    work.save()
+    assert work.add(["https://a.example/1", "https://b.example/2"]) == 1  # retry
+    reloaded = Queue(tmp_path / "queue.json", tmp_path / "queue.html")
+    assert [i.state for i in reloaded.items] == ["drafted", "queued"]
+    page = render_queue(work.items, datetime(2026, 12, 26, tzinfo=UTC))
+    assert 'http-equiv="refresh"' in page and "acme-novamind-2026" in page
+    assert "1 drafted" in page and "1 queued" in page
+    assert (tmp_path / "queue.html").exists()
+
+
+def test_queue_link_only_in_local_builds() -> None:
+    from research_landscape.report import render
+
+    data = load_dataset()
+    assert "queue.html" not in render(data, {}, TODAY)
+    assert "queue.html" in render(data, {}, TODAY, local=True)

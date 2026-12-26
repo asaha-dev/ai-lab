@@ -63,6 +63,8 @@ dt { font-weight: 600; margin-top: .6rem; } dd { margin: 0; }
 <a href="#publications">Publications</a>
 <a href="#clinical">Clinical progress</a>
 <a href="#regulation">Regulation</a>
+{% if local %}<a href="queue.html">Processing (local)</a>
+{% endif %}
 {% for g in groups %}
 <h2>{{ g.value | capitalize }}</h2>
 {% for o in orgs if o.group == g %}<a href="#org-{{ o.id }}">{{ o.short }}</a>

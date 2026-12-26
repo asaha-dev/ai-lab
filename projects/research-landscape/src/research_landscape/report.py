@@ -63,9 +63,17 @@ def deal_rows(data: Dataset) -> list[DealRow]:
 
 
 def render(
-    data: Dataset, papers: Mapping[str, Sequence[Publication]], generated: date
+    data: Dataset,
+    papers: Mapping[str, Sequence[Publication]],
+    generated: date,
+    *,
+    local: bool = False,
 ) -> str:
-    """The page. ``papers`` maps organisation id to its papers, newest first."""
+    """The page. ``papers`` maps organisation id to its papers, newest first.
+
+    ``local`` adds links to local tools (the deal intake queue); a page meant
+    for publication is built without them.
+    """
     env = Environment(
         loader=PackageLoader("research_landscape"),
         autoescape=True,
@@ -92,4 +100,5 @@ def render(
         papers=papers,
         papers_shown=PAPERS_SHOWN,
         generated=generated,
+        local=local,
     )

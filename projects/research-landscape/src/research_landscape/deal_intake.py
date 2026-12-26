@@ -11,7 +11,8 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
-from datetime import date
+import time
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ from lab_llm import (
     parse_config,
 )
 from lab_storage import LocalStorage
+from pydantic import ValidationError
 
 from research_landscape.deals import (
     Draft,
@@ -40,6 +42,7 @@ from research_landscape.deals import (
     reconcile,
     unique_id,
 )
+from research_landscape.queue import Queue
 from research_landscape.state import APPLICATION
 
 CONFIG = Path(__file__).with_name("llm.yaml")
@@ -97,6 +100,8 @@ def load_drafts(storage: LocalStorage) -> dict[str, Draft]:
         return {}
     drafts = {}
     for path in sorted(folder.glob("*.yaml")):
+        if path == failures_path(storage):  # the failures list shares the folder
+            continue
         draft = Draft.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
         drafts[draft.deal.id] = draft
     return drafts
@@ -307,6 +312,41 @@ def approve(deal_id: str, status: Status | None, data_dir: Path = DATA_DIR) -> D
         raise
     (drafts_dir(storage) / f"{deal_id}.yaml").unlink()
     return deal
+
+
+def queue(storage: LocalStorage) -> Queue:
+    return Queue(
+        drafts_dir(storage) / "queue.json",
+        storage.results(APPLICATION) / "queue.html",
+    )
+
+
+def run_batch(
+    urls: list[str],
+    today: date,
+    model: str | None = None,
+    mode: str = "single",
+) -> Queue:
+    """Process links one at a time, recording each one's state as it changes."""
+    storage = LocalStorage()
+    work = queue(storage)
+    work.add(urls)
+    for item in work.pending():
+        item.state, item.started = "running", datetime.now(UTC).isoformat()
+        item.seconds = item.draft = item.error = None
+        work.save()
+        began = time.monotonic()
+        try:
+            draft = add(item.url, None, today, model, mode)
+        except (SourceError, ValidationError) as e:
+            record_failure(storage, item.url, str(e), today)
+            item.state, item.error = "failed", str(e).splitlines()[0][:200]
+        else:
+            item.state, item.draft = "drafted", draft.deal.id
+            item.problems = len(draft.problems) + len(draft.conflicts)
+        item.seconds = time.monotonic() - began
+        work.save()
+    return work
 
 
 def show(draft: Draft) -> str:
