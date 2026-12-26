@@ -17,7 +17,7 @@ from datetime import date
 from typing import Any
 
 import httpx
-from lab_datasets.http import default_client, get_object
+from lab_datasets.http import RateLimiter, default_client, get_object
 from pydantic import ValidationError
 
 from lab_publications.identifiers import Scheme
@@ -33,6 +33,7 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
+REQUEST_INTERVAL_S = 0.2
 BASE_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 
 DEFAULT_AI_TERMS: tuple[str, ...] = (
@@ -150,6 +151,7 @@ class EuropePMCClient:
         page_size: int = 100,
         max_attempts: int = 6,
         sleep: Callable[[float], None] = time.sleep,
+        limiter: RateLimiter | None = None,
     ) -> None:
         if not 1 <= page_size <= 1000:
             raise ValueError("page_size must be between 1 and 1000")
@@ -158,6 +160,8 @@ class EuropePMCClient:
         self._page_size = page_size
         self._max_attempts = max_attempts
         self._sleep = sleep
+        # Conservative spacing between requests; retries still honour 429s.
+        self._limiter = limiter or RateLimiter(REQUEST_INTERVAL_S, sleep=sleep)
 
     def search(
         self,
@@ -209,6 +213,7 @@ class EuropePMCClient:
             self._base_url,
             params,
             name="Europe PMC",
+            limiter=self._limiter,
             max_attempts=self._max_attempts,
             sleep=self._sleep,
         )

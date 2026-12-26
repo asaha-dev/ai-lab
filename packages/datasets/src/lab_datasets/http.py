@@ -33,10 +33,32 @@ class TransientSourceError(SourceError):
     """A source request kept failing for reasons that may clear up later."""
 
 
-def default_client(timeout_s: float = 90.0) -> httpx.Client:
+class RequestCounter:
+    """Counts requests per host, so a run can report what it asked of each API."""
+
+    def __init__(self) -> None:
+        self.by_host: dict[str, int] = {}
+
+    def __call__(self, request: httpx.Request) -> None:
+        host = request.url.host
+        self.by_host[host] = self.by_host.get(host, 0) + 1
+
+    def summary(self) -> str:
+        return ", ".join(f"{h} {n}" for h, n in sorted(self.by_host.items())) or "none"
+
+
+def default_client(
+    timeout_s: float = 90.0, *, counter: RequestCounter | None = None
+) -> httpx.Client:
     """An httpx client with bounded timeouts; the caller owns and closes it."""
+    hooks: dict[str, list[Callable[..., Any]]] = {}
+    if counter is not None:
+        hooks["request"] = [counter]
     return httpx.Client(
-        timeout=timeout_s, headers={"User-Agent": USER_AGENT}, follow_redirects=True
+        timeout=timeout_s,
+        headers={"User-Agent": USER_AGENT},
+        follow_redirects=True,
+        event_hooks=hooks,
     )
 
 

@@ -15,7 +15,7 @@ from datetime import date
 from typing import Any
 
 import httpx
-from lab_datasets.http import default_client, get_object
+from lab_datasets.http import RateLimiter, default_client, get_object
 from pydantic import ValidationError
 
 from lab_publications.identifiers import Scheme, canonical_identifiers
@@ -33,6 +33,7 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
+REQUEST_INTERVAL_S = 0.2
 BASE_URL = "https://api.openalex.org/works"
 SELECT = (
     "id,doi,ids,title,publication_date,cited_by_count,primary_location,type,"
@@ -216,6 +217,7 @@ class OpenAlexClient:
         per_page: int = 200,
         max_attempts: int = 6,
         sleep: Callable[[float], None] = time.sleep,
+        limiter: RateLimiter | None = None,
     ) -> None:
         if not 1 <= per_page <= 200:
             raise ValueError("per_page must be between 1 and 200")
@@ -225,6 +227,8 @@ class OpenAlexClient:
         self._per_page = per_page
         self._max_attempts = max_attempts
         self._sleep = sleep
+        # Conservative spacing between requests; retries still honour 429s.
+        self._limiter = limiter or RateLimiter(REQUEST_INTERVAL_S, sleep=sleep)
 
     def search(
         self,
@@ -301,6 +305,7 @@ class OpenAlexClient:
             self._base_url,
             params,
             name="OpenAlex",
+            limiter=self._limiter,
             max_attempts=self._max_attempts,
             sleep=self._sleep,
             hints=_HINTS,

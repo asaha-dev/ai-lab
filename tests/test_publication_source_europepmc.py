@@ -3,7 +3,7 @@ from typing import Any
 
 import httpx
 import pytest
-from lab_datasets.http import SourceError, TransientSourceError
+from lab_datasets.http import RateLimiter, SourceError, TransientSourceError
 from lab_publications import Scheme, Source
 from lab_publications.sources.europepmc import (
     EuropePMCClient,
@@ -70,7 +70,12 @@ class FakeAPI:
 def make_client(api: FakeAPI, **kwargs: Any) -> tuple[EuropePMCClient, list[float]]:
     sleeps: list[float] = []
     http = httpx.Client(transport=httpx.MockTransport(api))
-    return EuropePMCClient(http, sleep=sleeps.append, **kwargs), sleeps
+    # No request spacing here, so `sleeps` records only retry backoff.
+    no_spacing = RateLimiter(0)
+    return (
+        EuropePMCClient(http, sleep=sleeps.append, limiter=no_spacing, **kwargs),
+        sleeps,
+    )
 
 
 # --- query and parsing (pure) -------------------------------------------------------

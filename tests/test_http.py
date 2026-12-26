@@ -99,3 +99,16 @@ def test_non_transport_request_errors_are_permanent_source_errors():
     with pytest.raises(SourceError, match="TooManyRedirects") as e:
         get(http, "https://x.example/", name="X", sleep=lambda _: None)
     assert not isinstance(e.value, TransientSourceError)
+
+
+def test_request_counter_counts_per_host() -> None:
+    from lab_datasets.http import RequestCounter, default_client
+
+    counter = RequestCounter()
+    with default_client(counter=counter) as http:
+        http._transport = httpx.MockTransport(lambda r: httpx.Response(200))
+        http.get("https://api.openalex.org/works")
+        http.get("https://api.openalex.org/works")
+        http.get("https://www.ebi.ac.uk/europepmc")
+    assert counter.by_host == {"api.openalex.org": 2, "www.ebi.ac.uk": 1}
+    assert counter.summary() == "api.openalex.org 2, www.ebi.ac.uk 1"
