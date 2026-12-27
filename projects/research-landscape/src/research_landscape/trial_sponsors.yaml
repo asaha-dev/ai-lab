@@ -1,0 +1,19 @@
+# Which organisations' clinical trials the page tracks, and the lead-sponsor
+# names that identify them on ClinicalTrials.gov.
+#
+# Only AI-native drug developers are listed: their clinical pipelines come from
+# their AI platforms, so their trials are a direct measure of AI-originated
+# assets reaching patients. Large pharma sponsors are left out because their
+# thousands of trials are mostly unrelated to AI. CSPC is left out for the same
+# reason. Tempus, Modella, Goodfire, Noetik and Algen do not sponsor drug trials.
+#
+# A trial is kept when its lead sponsor's name contains one of the phrases
+# (case-insensitive), which also catches subsidiaries such as
+# "InSilico Medicine Hong Kong Limited".
+insilico: [Insilico Medicine]
+recursion: [Recursion Pharmaceuticals]
+generate: [Generate Biomedicines]
+isomorphic: [Isomorphic Labs]
+insitro: [insitro]
+relation: [Relation Therapeutics]
+chai: [Chai Discovery]

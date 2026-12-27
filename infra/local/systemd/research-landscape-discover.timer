@@ -1,0 +1,11 @@
+[Unit]
+Description=Deal-lead discovery every four hours
+
+[Timer]
+# The feeds show only their latest 20 entries, so they are read often.
+OnCalendar=*-*-* 00/4:15:00
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

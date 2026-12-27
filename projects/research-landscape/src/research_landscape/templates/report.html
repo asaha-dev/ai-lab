@@ -111,7 +111,12 @@ dt { font-weight: 600; margin-top: .6rem; } dd { margin: 0; }
 {% if data.assets %}<div class="scroll"><table class="sortable"><thead><tr><th>Asset</th><th>Developer</th><th>Target</th><th>Indication</th><th>Stage</th><th>Discontinued</th><th>Evidence</th></tr></thead><tbody>
 {% for a in data.assets %}<tr><td>{{ a.name }}</td><td>{% if a.developer in data.orgs %}{{ org_link(a.developer, data.orgs[a.developer].name) }}{% else %}{{ a.developer }}{% endif %}</td><td>{{ a.target }}</td><td>{{ a.indication }}</td><td>{{ a.stage.value }}</td><td>{{ a.discontinued or "" }}</td><td>{{ provenance(a) }}</td></tr>
 {% endfor %}</tbody></table></div>
-{% else %}<p>No individually sourced clinical assets are recorded yet. Organisation pages summarise progress.</p>{% endif %}</section>
+{% else %}<p>No individually sourced clinical assets are recorded yet. Organisation pages summarise progress.</p>{% endif %}
+{% if trials %}<h2>Trials sponsored by AI-native drug developers</h2>
+<p class="muted">{{ trials | length }} trials, {{ trials | selectattr("active") | list | length }} active. Source: <a href="https://clinicaltrials.gov/">ClinicalTrials.gov</a>, a U.S. National Library of Medicine database; retrieved {{ trials_retrieved[:10] }} and shown as registered, with status and phase reformatted for display.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Sponsor</th><th>Trial</th><th>Phase</th><th>Status</th><th>Start</th><th>Conditions</th><th>Last update</th></tr></thead><tbody>
+{% for t in trials %}<tr><td>{{ org_link(t.org, data.orgs[t.org].name) if t.org in data.orgs else t.lead_sponsor }}</td><td><a href="{{ t.url }}">{{ t.nct_id }}</a> {{ t.title }}</td><td>{{ t.phase_label }}</td><td>{{ t.status | replace("_", " ") | lower }}</td><td>{{ t.start }}</td><td>{{ t.conditions | join(", ") }}</td><td>{{ t.last_update }}</td></tr>
+{% endfor %}</tbody></table></div>{% endif %}</section>
 <section id="regulation"><h1>Regulation</h1>
 {% for e in regulatory %}<h3>{{ e.title }} <small>{{ e.announced }} · {{ e.regulators | join(", ") | upper }}</small></h3><p>{{ e.summary }}<br>{{ provenance(e) }}</p>
 {% endfor %}</section>

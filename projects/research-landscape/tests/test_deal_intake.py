@@ -358,3 +358,13 @@ def test_long_partner_names_still_make_valid_ids() -> None:
     # Regression: the cut landed on a hyphen and produced "...-chemical--2026".
     slug = _slug("CAS, a division of the American Chemical Society")
     assert not slug.endswith("-") and "--" not in slug and len(slug) <= 40
+
+
+def test_a_second_batch_is_refused_while_one_holds_the_queue(tmp_path: Path) -> None:
+    from research_landscape.queue import QueueBusy, exclusive
+
+    path = tmp_path / "queue.json"
+    with exclusive(path), pytest.raises(QueueBusy), exclusive(path):
+        pass
+    with exclusive(path):  # released once the first batch ends
+        pass

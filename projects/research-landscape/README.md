@@ -73,6 +73,13 @@ In panel mode, two extractors from different model families read the page indepe
 
 Drafts, the fetched page text and links that produced no draft (`failed.yaml`) live in `state/research-landscape/deal-drafts/` under the data root, outside the repository. `deal approve` refuses a draft that still lists problems or conflicts, writes the reviewed record into `packages/industry/data/deals.yaml`, and restores the file if the dataset no longer validates. The approved change then goes through a normal reviewed commit.
 
+## Clinical trials, deal discovery and AI relevance
+
+- `research-landscape trials` stores trials whose lead sponsor is an AI-native drug developer (`trial_sponsors.yaml`) in `databases/clinical-trials.sqlite`. The page credits ClinicalTrials.gov and shows the retrieval date, as its terms ask.
+- `research-landscape deal discover` scans the feeds in `deal_feeds.yaml` (probed 2026-12-27; most wire services and newsrooms block automated readers) and records leads that name a tracked pharma or biotech organisation, use deal language and involve AI. `deal batch --leads` sends new leads through the intake.
+- `research-landscape relevance run [--fetch-body]` judges whether each linked paper is about AI with a versioned keyword rule over the title, the abstract and, for open-access papers, the first pages of the body fetched from PMC. `relevance sample` and `relevance score` measure the rule against hand labels before the page counts only AI papers.
+- `research-landscape weekly` runs backup, publications, monitor, trials, relevance and build in order under a lock, records each step and writes a report; systemd timers for it and for discovery are in `infra/local/systemd/`.
+
 ## Timeline data
 
 Every `build` also writes two tables into `landscape.sqlite`, so a timeline page can be added later without changing how data is collected:

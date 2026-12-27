@@ -17,6 +17,8 @@ from typing import Literal
 from lab_industry.dataset import Dataset
 from lab_publications import Publication
 
+from research_landscape.trials import Trial
+
 Precision = Literal["year", "month", "day"]
 
 ALL_ORGS = "*"  # snapshot rows that describe the whole landscape
@@ -51,9 +53,29 @@ def from_partial(value: str) -> tuple[str, Precision]:
     return value, "day"
 
 
-def events(data: Dataset, papers: Mapping[str, Sequence[Publication]]) -> list[Event]:
+def events(
+    data: Dataset,
+    papers: Mapping[str, Sequence[Publication]],
+    trials: Sequence[Trial] = (),
+) -> list[Event]:
     """Every dated thing on the page, oldest first."""
     found: list[Event] = []
+    for trial in trials:
+        if not trial.start:
+            continue
+        day, precision = from_partial(trial.start)
+        found.append(
+            Event(
+                f"trial-start:{trial.nct_id}",
+                day,
+                precision,
+                "trial-start",
+                (trial.org,),
+                f"{trial.title} (phase {trial.phase_label})",
+                trial.url,
+                f"clinical-trials.sqlite#{trial.nct_id}",
+            )
+        )
     for deal in data.deals:
         day, precision = from_partial(deal.announced)
         orgs = (deal.pharma, *((deal.partner,) if deal.partner in data.orgs else ()))
@@ -142,8 +164,14 @@ def snapshot(
     papers: Mapping[str, Sequence[Publication]],
     candidates_open: int,
     today: date,
+    ai_ids: set[str] | None = None,
+    trials: Sequence[Trial] = (),
 ) -> list[Snapshot]:
-    """Counts as they stand today, per organisation and for the whole landscape."""
+    """Counts as they stand today, per organisation and for the whole landscape.
+
+    ``ai_ids`` are papers the relevance rule judged to be about AI; when given,
+    ``papers_ai`` is recorded next to ``papers_total``, which stays unchanged.
+    """
     week_ago = today - timedelta(days=7)
     rows: list[Snapshot] = []
     for org in sorted(data.orgs):
@@ -159,12 +187,22 @@ def snapshot(
             Snapshot(org, "citations", sum(p.cited_by for p in items)),
             Snapshot(org, "deals", deals),
         ]
+        if ai_ids is not None:
+            rows.append(Snapshot(org, "papers_ai", sum(p.id in ai_ids for p in items)))
+        own = [t for t in trials if t.org == org]
+        if own:
+            rows += [
+                Snapshot(org, "trials_total", len(own)),
+                Snapshot(org, "trials_active", sum(t.active for t in own)),
+            ]
     distinct = {p.id for items in papers.values() for p in items}
     rows += [
         Snapshot(ALL_ORGS, "papers_total", len(distinct)),
         Snapshot(ALL_ORGS, "deals", len(data.deals)),
         Snapshot(ALL_ORGS, "candidates_open", candidates_open),
     ]
+    if ai_ids is not None:
+        rows.append(Snapshot(ALL_ORGS, "papers_ai", len(distinct & ai_ids)))
     return rows
 
 

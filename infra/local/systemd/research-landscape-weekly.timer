@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly Research Landscape refresh
+
+[Timer]
+# Monday morning; Persistent runs a missed refresh when WSL next starts.
+OnCalendar=Mon *-*-* 07:00:00
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

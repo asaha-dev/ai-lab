@@ -28,7 +28,7 @@ from lab_storage import LocalStorage, backup_sqlite
 from research_landscape.tagging import PaperTags
 
 APPLICATION = "research-landscape"
-SCHEMA_VERSION = 2  # 2: snapshots and events
+SCHEMA_VERSION = 4  # 2: snapshots and events; 3: publication relevance; 4: leads
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS publication_orgs (
@@ -80,6 +80,23 @@ CREATE TABLE IF NOT EXISTS events (
     record    TEXT NOT NULL         -- where the record lives
 );
 CREATE INDEX IF NOT EXISTS idx_events_date ON events(date);
+CREATE TABLE IF NOT EXISTS deal_leads (
+    url        TEXT PRIMARY KEY,
+    title      TEXT NOT NULL,
+    published  TEXT NOT NULL,       -- ISO date from the feed, or ''
+    source     TEXT NOT NULL,       -- feed label
+    orgs       TEXT NOT NULL,       -- comma-separated organisation ids matched
+    first_seen TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'sent', 'dismissed'))
+);
+CREATE TABLE IF NOT EXISTS publication_relevance (
+    publication_id TEXT NOT NULL,
+    version        TEXT NOT NULL,   -- rule version, e.g. "ai-relevance@1"
+    label          TEXT NOT NULL CHECK (label IN ('ai', 'mention', 'not_ai', 'unknown')),
+    basis          TEXT NOT NULL CHECK (basis IN ('title', 'abstract', 'body', 'none')),
+    hits           INTEGER NOT NULL,
+    PRIMARY KEY (publication_id, version)
+);
 CREATE INDEX IF NOT EXISTS idx_publication_orgs_org ON publication_orgs(org);
 CREATE INDEX IF NOT EXISTS idx_candidates_axis ON monitor_candidates(axis);
 """
@@ -166,6 +183,13 @@ class LandscapeState:
             (publication_id,),
         )
         return {r["org"] for r in rows}
+
+    def linked_publication_ids(self) -> set[str]:
+        """Ids of papers linked to at least one organisation."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT publication_id FROM publication_orgs"
+        )
+        return {r["publication_id"] for r in rows}
 
     def publication_ids(self, org: str) -> set[str]:
         rows = self._conn.execute(
@@ -335,6 +359,62 @@ class LandscapeState:
         rows = self._conn.execute(query + " ORDER BY date, id", params)
         return [tuple(r) for r in rows]
 
+    def put_relevance(
+        self, version: str, rows: Iterable[tuple[str, str, str, int]]
+    ) -> None:
+        """Store (publication_id, label, basis, hits) judged by rule ``version``."""
+        with self._transaction() as conn:
+            conn.executemany(
+                "INSERT INTO publication_relevance VALUES (?,?,?,?,?) "
+                "ON CONFLICT (publication_id, version) DO UPDATE SET "
+                "label = excluded.label, basis = excluded.basis, hits = excluded.hits",
+                [(pid, version, label, basis, n) for pid, label, basis, n in rows],
+            )
+
+    def relevance(self, version: str) -> dict[str, tuple[str, str, int]]:
+        """publication_id -> (label, basis, hits) for rule ``version``."""
+        rows = self._conn.execute(
+            "SELECT publication_id, label, basis, hits FROM publication_relevance "
+            "WHERE version = ?",
+            (version,),
+        )
+        return {r[0]: (r[1], r[2], int(r[3])) for r in rows}
+
+    def add_leads(
+        self,
+        leads: Iterable[tuple[str, str, str, str, str]],
+        now: datetime | None = None,
+    ) -> int:
+        """Record (url, title, published, source, orgs) leads; returns how many are new.
+
+        A link seen before keeps its status, so a dismissed lead stays dismissed.
+        """
+        stamp = (now or datetime.now(UTC)).isoformat(timespec="seconds")
+        with self._transaction() as conn:
+            before = conn.total_changes
+            conn.executemany(
+                "INSERT OR IGNORE INTO deal_leads "
+                "(url, title, published, source, orgs, first_seen) VALUES (?,?,?,?,?,?)",
+                [(*lead, stamp) for lead in leads],
+            )
+            return conn.total_changes - before
+
+    def leads(self, status: str = "new") -> list[tuple[str, str, str, str, str]]:
+        """(url, title, published, source, orgs) with ``status``, newest first."""
+        rows = self._conn.execute(
+            "SELECT url, title, published, source, orgs FROM deal_leads "
+            "WHERE status = ? ORDER BY published DESC, url",
+            (status,),
+        )
+        return [tuple(r) for r in rows]
+
+    def set_lead_status(self, urls: Iterable[str], status: str) -> None:
+        with self._transaction() as conn:
+            conn.executemany(
+                "UPDATE deal_leads SET status = ? WHERE url = ?",
+                [(status, u) for u in urls],
+            )
+
     def open_candidates(self) -> int:
         row = self._conn.execute(
             "SELECT count(*) FROM monitor_candidates WHERE reviewed = 0"
@@ -351,6 +431,8 @@ class LandscapeState:
             "monitor_seen",
             "snapshots",
             "events",
+            "publication_relevance",
+            "deal_leads",
         )
         return {
             t: int(self._conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0])

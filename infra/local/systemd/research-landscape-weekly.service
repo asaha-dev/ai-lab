@@ -1,0 +1,9 @@
+[Unit]
+Description=Research Landscape: back up, refresh every source and rebuild the page
+Documentation=file://%h/asaha-dev/ai-lab/infra/README.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/asaha-dev/ai-lab
+Environment=LAB_DATA_ROOT=%h/ai-scientist-data
+ExecStart=%h/.local/bin/uv run --frozen research-landscape weekly

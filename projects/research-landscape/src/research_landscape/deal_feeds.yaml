@@ -1,0 +1,22 @@
+# Feeds scanned for deal announcements by `research-landscape deal discover`.
+#
+# Probed 2026-12-27 with the lab's normal client (honest User-Agent, no
+# workarounds). Kept: feeds that returned entries. Not usable then:
+#   403 (blocks automated clients): GlobeNewswire, AstraZeneca, Novartis, Lilly,
+#     Pfizer, Recursion investor relations, Fierce Biotech, Endpoints
+#   200 with no entries: Business Wire
+#   404 at the URLs tried: Roche, Sanofi, GSK, Insilico
+#
+# Each feed returns its latest 20 entries, and the PR Newswire feeds turn over
+# within hours, so discovery should run several times a day; leads accumulate
+# in landscape.sqlite between runs.
+- url: https://www.prnewswire.com/rss/health-latest-news/health-latest-news-list.rss
+  source: PR Newswire (health)
+- url: https://www.prnewswire.com/rss/health-latest-news/biotechnology-list.rss
+  source: PR Newswire (biotechnology)
+- url: https://www.prnewswire.com/rss/news-releases-list.rss
+  source: PR Newswire (all)
+- url: https://nvidianews.nvidia.com/releases.xml
+  source: NVIDIA Newsroom
+- url: https://www.statnews.com/feed/
+  source: STAT

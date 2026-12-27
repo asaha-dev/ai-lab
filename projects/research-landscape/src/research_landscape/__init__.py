@@ -66,15 +66,41 @@ def main(argv: list[str] | None = None) -> int:
     deal_batch = deal_commands.add_parser(
         "batch", help="draft deals from a file of links, one per line"
     )
-    deal_batch.add_argument("file", type=Path)
+    deal_batch.add_argument("file", type=Path, nargs="?", help="links, one per line")
+    deal_batch.add_argument(
+        "--leads", action="store_true", help="process new leads from `deal discover`"
+    )
     deal_batch.add_argument("--model", help="use only this model")
     deal_batch.add_argument("--mode", choices=["single", "panel"], default="single")
+    deal_commands.add_parser(
+        "discover", help="scan press-release feeds for new deal leads"
+    )
     deal_commands.add_parser("list", help="show drafts awaiting review")
     deal_approve = deal_commands.add_parser("approve", help="approve a draft")
     deal_approve.add_argument("id")
     deal_approve.add_argument(
         "--status", choices=["verified", "unverified"], help="override the status"
     )
+    commands.add_parser(
+        "trials", help="refresh trials sponsored by AI-native drug developers"
+    )
+    commands.add_parser(
+        "weekly", help="back up, refresh every source and rebuild (for the timer)"
+    )
+    rel = commands.add_parser("relevance", help="judge which papers are about AI")
+    rel_commands = rel.add_subparsers(dest="relevance_command", required=True)
+    rel_run = rel_commands.add_parser("run", help="judge every linked paper")
+    rel_run.add_argument(
+        "--fetch-body",
+        action="store_true",
+        help="first fetch the opening pages of open-access papers from PMC",
+    )
+    rel_sample = rel_commands.add_parser("sample", help="write papers to label")
+    rel_sample.add_argument("out", type=Path)
+    rel_sample.add_argument("--n", type=int, default=100)
+    rel_sample.add_argument("--seed", type=int, default=20261226)
+    rel_score = rel_commands.add_parser("score", help="score the rule on labels")
+    rel_score.add_argument("labelled", type=Path)
     build = commands.add_parser("build", help="render the HTML page")
     build.add_argument(
         "--local",
@@ -106,6 +132,12 @@ def main(argv: list[str] | None = None) -> int:
         return _build(args.output, args.local)
     if args.command == "deal":
         return _deal(args)
+    if args.command == "relevance":
+        return _relevance(args)
+    if args.command == "trials":
+        return _trials()
+    if args.command == "weekly":
+        return _weekly()
     if args.window_to is not None and args.window_from is None:
         parser.error("--to needs --from")
     window = None
@@ -114,6 +146,156 @@ def main(argv: list[str] | None = None) -> int:
         if window[0] > window[1]:
             parser.error("--from must not be after --to")
     return _publications(args.org, args.since, window)
+
+
+def _weekly() -> int:
+    from datetime import UTC, datetime
+
+    from lab_storage import LocalStorage
+
+    from research_landscape import weekly
+    from research_landscape.monitoring.run import main as monitor
+    from research_landscape.queue import QueueBusy, exclusive
+    from research_landscape.state import APPLICATION, LandscapeState, state_path
+
+    storage = LocalStorage()
+    started = datetime.now(UTC)
+    stamp = started.strftime("%Y-%m-%dT%H%M%S")
+
+    def backup() -> int:
+        target = storage.path(f"backups/{APPLICATION}-{stamp}") / "landscape.sqlite"
+        with LandscapeState(state_path(storage)) as state:
+            state.backup(target)
+        print(f"backed up to {target}")
+        return 0
+
+    relevance_args = argparse.Namespace(relevance_command="run", fetch_body=True)
+    steps: list[weekly.Step] = [
+        ("backup", backup),
+        (
+            "publications",
+            lambda: _publications(None, date.today() - timedelta(days=730), None),
+        ),
+        ("monitor", monitor),
+        ("trials", _trials),
+        ("relevance", lambda: _relevance(relevance_args)),
+        ("build", lambda: _build(None, local=True)),
+    ]
+    lock = storage.state(APPLICATION) / "weekly"
+    try:
+        with exclusive(lock, busy="a weekly run is already in progress"):
+            results = weekly.run_steps(steps)
+    except QueueBusy as e:
+        print(e, file=sys.stderr)
+        return 1
+    text = weekly.report(results, started)
+    path = weekly.save_report(text, storage.state(APPLICATION) / "runs", started)
+    print(f"{text}\nreport: {path}")
+    return 0 if all(r.ok for r in results) else 1
+
+
+def _discover() -> int:
+    from lab_datasets.http import RequestCounter, default_client
+    from lab_industry import load_dataset
+    from lab_releases.sources.rss import FeedClient
+    from lab_storage import LocalStorage
+
+    from research_landscape import discovery
+    from research_landscape.state import LandscapeState, state_path
+
+    counter = RequestCounter()
+    with default_client(counter=counter) as http:
+        entries = list(FeedClient(http).entries(discovery.feeds()))
+    leads = discovery.match(entries, load_dataset().orgs)
+    with LandscapeState(state_path(LocalStorage())) as state:
+        new = state.add_leads(
+            (lead.url, lead.title, lead.published, lead.source, ",".join(lead.orgs))
+            for lead in leads
+        )
+        waiting = state.leads("new")
+    print(f"{len(entries)} feed entries, {len(leads)} look like AI deals, {new} new")
+    if waiting:
+        print(f"{len(waiting)} leads waiting (`deal batch --leads` sends them):")
+        for _url, title, published, _source, orgs in waiting:
+            print(f"  {published or '----------'}  {orgs:24}  {title[:80]}")
+    print(f"requests: {counter.summary()}")
+    return 0
+
+
+def _trials() -> int:
+    from lab_datasets.http import RequestCounter, SourceError, default_client
+    from lab_storage import LocalStorage
+
+    from research_landscape import trials
+
+    storage = LocalStorage()
+    counter = RequestCounter()
+    with (
+        default_client(counter=counter) as http,
+        trials.TrialStore(storage.database("clinical-trials")) as store,
+    ):
+        for org, phrases in trials.sponsors().items():
+            try:
+                studies = [
+                    s
+                    for phrase in phrases
+                    for s in trials.fetch(http, phrase)
+                    if trials.sponsored_by(trials.parse(s, org), phrases)
+                ]
+            except SourceError as e:
+                print(f"{org}: failed: {e}", file=sys.stderr)
+                return 1
+            new = store.upsert(org, studies)
+            print(f"{org}: {len(studies)} trials ({new} new)")
+        print(f"{store.count()} trials stored; requests: {counter.summary()}")
+    return 0
+
+
+def _relevance(args: argparse.Namespace) -> int:
+    from lab_datasets.http import RequestCounter, default_client
+    from lab_publications import open_store as open_publications
+    from lab_storage import LocalStorage
+
+    from research_landscape import relevance, relevance_run
+    from research_landscape.fulltext import fetch_excerpts
+    from research_landscape.state import LandscapeState, state_path
+
+    storage = LocalStorage()
+    with (
+        open_publications(storage) as publications,
+        LandscapeState(state_path(storage)) as state,
+    ):
+        papers = publications.get_many(state.linked_publication_ids())
+        if args.relevance_command == "run" and args.fetch_body:
+            pmcids = relevance_run.needs_body(papers)
+            counter = RequestCounter()
+            with default_client(counter=counter) as http:
+                done = fetch_excerpts(
+                    pmcids,
+                    storage,
+                    http,
+                    progress=lambda i, n: print(
+                        f"\r  bodies {i}/{n}", end="", flush=True
+                    ),
+                )
+            print(
+                f"\nbodies: {done.with_body} of {done.requested} new; {counter.summary()}"
+            )
+        judged = relevance_run.judge_all(papers, storage)
+        if args.relevance_command == "run":
+            state.put_relevance(
+                relevance.VERSION,
+                [(pid, r.label, r.basis, r.hits) for pid, r in judged.items()],
+            )
+            print(relevance_run.summary(judged))
+        elif args.relevance_command == "sample":
+            n = relevance_run.write_sample(papers, judged, args.out, args.n, args.seed)
+            print(
+                f"{n} papers written to {args.out}; fill in your_label (ai or not_ai)"
+            )
+        else:
+            print(relevance_run.score(args.labelled, judged))
+    return 0
 
 
 def _publications(
@@ -180,10 +362,13 @@ def _build(output: Path | None, local: bool = False) -> int:
 
     from research_landscape.report import render
     from research_landscape.state import APPLICATION, LandscapeState, state_path
+    from research_landscape.trials import TrialStore
 
     storage = LocalStorage()
     data = load_dataset()
     today = date.today()
+    with TrialStore(storage.database("clinical-trials")) as trial_store:
+        trials, trials_retrieved = trial_store.trials(), trial_store.last_retrieved()
     with (
         open_publications(storage) as publications,
         LandscapeState(state_path(storage)) as state,
@@ -192,6 +377,15 @@ def _build(output: Path | None, local: bool = False) -> int:
             org: state.papers_for(publications, org, date.min, today)
             for org in data.orgs
         }
+        from research_landscape import relevance
+
+        judged = state.relevance(relevance.VERSION)
+        # No papers_ai until relevance has run, so the metric is never a false 0.
+        ai_ids: set[str] | None = (
+            {pid for pid, (label, _, _) in judged.items() if label == "ai"}
+            if judged
+            else None
+        )
         # Timeline data: snapshots cannot be recovered later, so every build
         # records today's counts; events are derived and simply rebuilt.
         from research_landscape import timeline
@@ -200,13 +394,23 @@ def _build(output: Path | None, local: bool = False) -> int:
             today,
             [
                 (s.org, s.metric, s.value)
-                for s in timeline.snapshot(data, papers, state.open_candidates(), today)
+                for s in timeline.snapshot(
+                    data, papers, state.open_candidates(), today, ai_ids, trials
+                )
             ],
         )
-        state.replace_events(timeline.as_rows(timeline.events(data, papers)))
+        state.replace_events(timeline.as_rows(timeline.events(data, papers, trials)))
     target = output or storage.results(APPLICATION) / "index.html"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(render(data, papers, today, local=local), encoding="utf-8")
+    page = render(
+        data,
+        papers,
+        today,
+        local=local,
+        trials=trials,
+        trials_retrieved=trials_retrieved,
+    )
+    target.write_text(page, encoding="utf-8")
     print(target)
     return 0
 
@@ -218,13 +422,35 @@ def _deal(args: argparse.Namespace) -> int:
     from pydantic import ValidationError
 
     from research_landscape import deal_intake
+    from research_landscape.state import LandscapeState, state_path
 
+    if args.deal_command == "discover":
+        return _discover()
     if args.deal_command == "batch":
-        lines = args.file.read_text(encoding="utf-8").splitlines()
-        urls = [u.strip() for u in lines if u.strip() and not u.startswith("#")]
+        if (args.file is None) == (not args.leads):
+            print("give a file of links or --leads, not both", file=sys.stderr)
+            return 2
+        if args.leads:
+            with LandscapeState(state_path(LocalStorage())) as state:
+                urls = [lead[0] for lead in state.leads("new")]
+        else:
+            lines = args.file.read_text(encoding="utf-8").splitlines()
+            urls = [u.strip() for u in lines if u.strip() and not u.startswith("#")]
+        if not urls:
+            print("nothing to process")
+            return 0
         page = deal_intake.queue(LocalStorage()).page
         print(f"watch progress at {page}")
-        work = deal_intake.run_batch(urls, date.today(), args.model, args.mode)
+        from research_landscape.queue import QueueBusy
+
+        try:
+            work = deal_intake.run_batch(urls, date.today(), args.model, args.mode)
+        except QueueBusy as e:
+            print(e, file=sys.stderr)
+            return 1
+        if args.leads:  # marked only once processed, so a refused batch keeps them
+            with LandscapeState(state_path(LocalStorage())) as state:
+                state.set_lead_status(urls, "sent")
         states = [i.state for i in work.items]
         print(", ".join(f"{states.count(s)} {s}" for s in ("drafted", "failed")))
         return 0

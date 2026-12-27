@@ -42,7 +42,7 @@ from research_landscape.deals import (
     reconcile,
     unique_id,
 )
-from research_landscape.queue import Queue
+from research_landscape.queue import Queue, exclusive
 from research_landscape.state import APPLICATION
 
 CONFIG = Path(__file__).with_name("llm.yaml")
@@ -329,8 +329,16 @@ def run_batch(
 ) -> Queue:
     """Process links one at a time, recording each one's state as it changes."""
     storage = LocalStorage()
-    work = queue(storage)
-    work.add(urls)
+    with exclusive(queue(storage).path):
+        work = queue(storage)  # read after taking the lock, never before
+        work.add(urls)
+        _process(work, storage, today, model, mode)
+    return work
+
+
+def _process(
+    work: Queue, storage: LocalStorage, today: date, model: str | None, mode: str
+) -> None:
     for item in work.pending():
         item.state, item.started = "running", datetime.now(UTC).isoformat()
         item.seconds = item.draft = item.error = None
@@ -346,7 +354,6 @@ def run_batch(
             item.problems = len(draft.problems) + len(draft.conflicts)
         item.seconds = time.monotonic() - began
         work.save()
-    return work
 
 
 def show(draft: Draft) -> str:

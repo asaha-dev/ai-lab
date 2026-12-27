@@ -8,10 +8,12 @@ local tool: it is written next to the page but never linked from a public build.
 
 from __future__ import annotations
 
+import fcntl
 import html
 import json
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -29,6 +31,30 @@ class QueueItem(BaseModel):
     draft: str | None = None  # draft id when drafted
     problems: int = 0  # checks the draft failed
     error: str | None = None  # why no draft was produced
+
+
+class QueueBusy(RuntimeError):
+    """Another batch holds the queue."""
+
+
+@contextmanager
+def exclusive(
+    path: Path,
+    busy: str = "another deal batch is running; wait for it or stop it first",
+) -> Iterator[None]:
+    """Hold a lock beside ``path`` for one batch at a time.
+
+    Each batch keeps the queue in memory and saves it whole, so two batches at
+    once overwrite each other's progress and compete for the CPU. The lock is
+    released when the process exits, including after a crash.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with (path.parent / f"{path.name}.lock").open("w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as e:
+            raise QueueBusy(busy) from e
+        yield
 
 
 class Queue:

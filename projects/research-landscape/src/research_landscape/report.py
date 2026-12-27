@@ -15,6 +15,8 @@ from lab_industry import Dataset
 from lab_industry.schemas import Deal, Money, OrgGroup, ValueChainStage, sort_key
 from lab_publications import Publication
 
+from research_landscape.trials import Trial
+
 PAPERS_SHOWN = 20  # per organisation; the page states the full count
 
 
@@ -68,6 +70,8 @@ def render(
     generated: date,
     *,
     local: bool = False,
+    trials: Sequence[Trial] = (),
+    trials_retrieved: str | None = None,
 ) -> str:
     """The page. ``papers`` maps organisation id to its papers, newest first.
 
@@ -101,4 +105,6 @@ def render(
         papers_shown=PAPERS_SHOWN,
         generated=generated,
         local=local,
+        trials=trials,
+        trials_retrieved=trials_retrieved,
     )
