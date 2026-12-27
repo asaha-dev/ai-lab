@@ -41,3 +41,7 @@ uv run --project .. uvicorn dashboard.app:app --host 127.0.0.1 --port 8765
 Set `LITELLM_MASTER_KEY` in the local environment for the gateway and its clients; never commit it. Start the model providers separately. Set `LAB_DATA_ROOT` to an absolute external storage root. Benchmark CSVs live in `results/inference-benchmarks/` and console metadata in `state/home-ai-lab/` under that root. The shared `lab_storage` package resolves both paths. The standalone benchmark dashboard (`python dashboard/server.py`) is an alternative to the FastAPI console, not a concurrent service.
 
 `tests/test_home_ai_lab.py` covers routing policy, classifier fallback, console request checks and persistence with faked providers. Before the directory flattening, on 2026-12-26 the gateway, router, both benchmark runners and every console page also ran against local Ollama and LM Studio. If the classifier fails or returns invalid output, the router falls back to `local-gemma-ollama`; if a provider is down, the console records a failed run. The LiteLLM version is not pinned.
+
+## Cloud compute
+
+See [GCP GPU inference pilot](compute/gcp/README.md) for opt-in GKE jobs. No cloud resources are created by CI.
