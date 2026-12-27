@@ -1,4 +1,4 @@
-"""Offline tests for infra/home-ai-lab; providers and the gateway are faked."""
+"""Offline tests for infra; providers and the gateway are faked."""
 
 import importlib
 import io
@@ -10,7 +10,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-HOME = Path(__file__).resolve().parents[1] / "infra/home-ai-lab"
+HOME = Path(__file__).resolve().parents[1] / "infra"
 ORIGIN = "http://127.0.0.1:8765"
 
 

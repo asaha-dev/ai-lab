@@ -5,8 +5,8 @@ Working state for resuming development. Research plans live in a separate privat
 ## Current state (2026-12-26)
 
 - `main` is the only long-lived branch. Work on feature branches; merge to `main` only with the owner's approval. The branches named in the dated sections below were merged and deleted on 2026-12-26.
-- Layout: `packages/` (shared data products), `projects/biomedical-knowledge-graph`, `projects/research-landscape`, `experiments/`, `infra/home-ai-lab`, `infra/local` (Neo4j), one root workspace and lock.
-- The standalone `home-ai-lab` and `biotech-landscape` repositories are superseded by `infra/home-ai-lab/` and by `projects/research-landscape/` with `packages/`.
+- Layout: `packages/` (shared data products), `projects/biomedical-knowledge-graph`, `projects/research-landscape`, `experiments/`, `infra/gateway`, `infra/benchmarks`, `infra/dashboard`, `infra/local` (Neo4j), one root workspace and lock.
+- The standalone `home-ai-lab` and `biotech-landscape` repositories are superseded by `infra/` and by `projects/research-landscape/` with `packages/`.
 - Latest verification: "Consolidation validation (2026-12-26)" at the end of this file. Sections before it are dated records.
 
 ## Consolidated layout
@@ -20,7 +20,7 @@ Working state for resuming development. Research plans live in a separate privat
 | standalone `biotech-landscape` repo | `projects/biotech-landscape/` | `git subtree add`, history kept; root workspace member |
 | `projects/biopharma-landscape` | retired into `projects/biotech-landscape` | removed; its Streamlit paper search was dropped |
 
-This table records the original December consolidation. The current layout is described under "Data-centric refactor (2026-12-26)" below: one root workspace and lock, Research Landscape in `projects/research-landscape/`, Home AI Lab in `infra/home-ai-lab/`.
+This table records the original December consolidation. The current layout is described under "Data-centric refactor (2026-12-26)" below: one root workspace and lock, Research Landscape in `projects/research-landscape/`, Home AI Lab originally in `infra/home-ai-lab/`, now flattened into `infra/`.
 
 ## Fixes merged with PR #1
 
@@ -290,3 +290,7 @@ Changes made during validation:
 | Explorer, both layers | renders in headless Edge |
 | Home AI Lab live | gateway rejects unauthenticated calls and serves 5 models; router, both benchmark runners (5 cases each), embeddings, comparison across 4 chat models and all console pages work |
 | Local data | 4 SQLite stores pass `integrity_check`; no broken links |
+
+## Infrastructure flattening (2026-12-27)
+
+- Move gateway, benchmarks and dashboard directly under `infra/`; preserve external storage paths and model aliases. Consolidate setup documentation. Live provider validation remains pending after the move.
