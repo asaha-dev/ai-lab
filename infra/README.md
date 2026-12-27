@@ -45,3 +45,5 @@ Set `LITELLM_MASTER_KEY` in the local environment for the gateway and its client
 ## Cloud compute
 
 See [GCP GPU inference pilot](compute/gcp/README.md) for opt-in GKE jobs. No cloud resources are created by CI.
+
+Local shared workload: [local compute](compute/local/README.md). RunPod pilot: [RunPod](compute/runpod/README.md). Both require manual validation; no cloud deployment in CI.
