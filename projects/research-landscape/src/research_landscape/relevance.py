@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Literal
 
-VERSION = "ai-relevance@2"  # 2: "AI-enabled" and similar compounds count
+VERSION = "ai-relevance@3"  # 2: "AI-enabled" counts; 3: "AI" defined otherwise does not
 
 Label = Literal["ai", "mention", "not_ai", "unknown"]
 Basis = Literal["title", "abstract", "body", "none"]
@@ -79,9 +79,25 @@ _CLEAR = _pattern(tuple(t for t in CLEAR_TERMS if t not in _CASE_SENSITIVE), Fal
 _CLEAR_CASED = _pattern(tuple(_CASE_SENSITIVE), True)
 
 
+# "aromatase inhibitor (AI)": clinical papers define AI as other things.
+_AI_DEFINED = re.compile(r"((?:[A-Za-z-]+\s+){1,4})\(AIs?\)")
+
+
+def _ai_means_something_else(text: str) -> bool:
+    meanings = [m.group(1).lower() for m in _AI_DEFINED.finditer(text)]
+    return bool(meanings) and not any("artificial intelligence" in m for m in meanings)
+
+
 def hits(text: str) -> int:
-    """Number of clear AI terms in ``text``."""
-    return len(_CLEAR.findall(text)) + len(_CLEAR_CASED.findall(text))
+    """Number of clear AI terms in ``text``.
+
+    Bare "AI" is not counted when the text defines the abbreviation as
+    something other than artificial intelligence.
+    """
+    cased = _CLEAR_CASED.findall(text)
+    if _ai_means_something_else(text):
+        cased = [c for c in cased if not c.startswith("AI")]
+    return len(_CLEAR.findall(text)) + len(cased)
 
 
 @dataclass(frozen=True)

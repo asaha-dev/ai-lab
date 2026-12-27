@@ -12,7 +12,7 @@ from lab_publications import Publication, Scheme
 from lab_storage import LocalStorage
 
 from research_landscape import relevance
-from research_landscape.fulltext import load_excerpt
+from research_landscape.fulltext import load_abstract, load_excerpt
 
 
 def judge_all(
@@ -21,8 +21,12 @@ def judge_all(
     found = {}
     for pid, paper in papers.items():
         pmcid = paper.identifiers.get(Scheme.PMCID)
+        pmid = paper.identifiers.get(Scheme.PMID)
         excerpt = load_excerpt(storage, pmcid) if pmcid else None
-        found[pid] = relevance.judge(paper.title, paper.abstract, excerpt)
+        abstract = paper.abstract or (
+            (load_abstract(storage, pmid) or "") if pmid else ""
+        )
+        found[pid] = relevance.judge(paper.title, abstract, excerpt)
     return found
 
 
@@ -33,6 +37,15 @@ def needs_body(papers: Mapping[str, Publication]) -> list[str]:
         for p in papers.values()
         if (pmcid := p.identifiers.get(Scheme.PMCID))
         and relevance.judge(p.title, p.abstract, None).label != "ai"
+    )
+
+
+def needs_abstract(papers: Mapping[str, Publication]) -> list[str]:
+    """PMIDs of papers stored without an abstract."""
+    return sorted(
+        pmid
+        for p in papers.values()
+        if not p.abstract.strip() and (pmid := p.identifiers.get(Scheme.PMID))
     )
 
 

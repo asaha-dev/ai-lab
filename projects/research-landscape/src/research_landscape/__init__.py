@@ -87,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser(
         "weekly", help="back up, refresh every source and rebuild (for the timer)"
     )
+    commands.add_parser("fda-devices", help="refresh the FDA AI-enabled device list")
     rel = commands.add_parser("relevance", help="judge which papers are about AI")
     rel_commands = rel.add_subparsers(dest="relevance_command", required=True)
     rel_run = rel_commands.add_parser("run", help="judge every linked paper")
@@ -138,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         return _trials()
     if args.command == "weekly":
         return _weekly()
+    if args.command == "fda-devices":
+        return _fda_devices()
     if args.window_to is not None and args.window_from is None:
         parser.error("--to needs --from")
     window = None
@@ -146,6 +149,25 @@ def main(argv: list[str] | None = None) -> int:
         if window[0] > window[1]:
             parser.error("--from must not be after --to")
     return _publications(args.org, args.since, window)
+
+
+def _fda_devices() -> int:
+    from lab_datasets.http import SourceError, default_client
+    from lab_storage import LocalStorage
+
+    from research_landscape import fda_devices
+
+    storage = LocalStorage()
+    try:
+        with default_client() as http:
+            path = fda_devices.fetch(http, storage)
+    except SourceError as e:
+        print(f"FDA device list: {e}", file=sys.stderr)
+        return 1
+    found = fda_devices.latest(storage)
+    count = len(found[0]) if found else 0
+    print(f"{count} devices stored in {path}")
+    return 0
 
 
 def _weekly() -> int:
@@ -178,6 +200,7 @@ def _weekly() -> int:
         ),
         ("monitor", monitor),
         ("trials", _trials),
+        ("fda-devices", _fda_devices),
         ("relevance", lambda: _relevance(relevance_args)),
         ("build", lambda: _build(None, local=True)),
     ]
@@ -257,7 +280,7 @@ def _relevance(args: argparse.Namespace) -> int:
     from lab_storage import LocalStorage
 
     from research_landscape import relevance, relevance_run
-    from research_landscape.fulltext import fetch_excerpts
+    from research_landscape.fulltext import fetch_abstracts, fetch_excerpts
     from research_landscape.state import LandscapeState, state_path
 
     storage = LocalStorage()
@@ -278,8 +301,14 @@ def _relevance(args: argparse.Namespace) -> int:
                         f"\r  bodies {i}/{n}", end="", flush=True
                     ),
                 )
+            print(f"\nbodies: {done.with_body} of {done.requested} new")
+            with default_client(counter=counter) as http:
+                abstracts = fetch_abstracts(
+                    relevance_run.needs_abstract(papers), storage, http
+                )
             print(
-                f"\nbodies: {done.with_body} of {done.requested} new; {counter.summary()}"
+                f"abstracts: {abstracts.with_body} of {abstracts.requested} new; "
+                f"requests: {counter.summary()}"
             )
         judged = relevance_run.judge_all(papers, storage)
         if args.relevance_command == "run":
@@ -360,6 +389,7 @@ def _build(output: Path | None, local: bool = False) -> int:
     from lab_publications import open_store as open_publications
     from lab_storage import LocalStorage
 
+    from research_landscape import discovery, fda_devices
     from research_landscape.report import render
     from research_landscape.state import APPLICATION, LandscapeState, state_path
     from research_landscape.trials import TrialStore
@@ -369,6 +399,9 @@ def _build(output: Path | None, local: bool = False) -> int:
     today = date.today()
     with TrialStore(storage.database("clinical-trials")) as trial_store:
         trials, trials_retrieved = trial_store.trials(), trial_store.last_retrieved()
+    fda = fda_devices.latest(storage)
+    devices, devices_retrieved = fda if fda else ([], None)
+    org_devices = fda_devices.by_org(devices, discovery.org_patterns(data.orgs))
     with (
         open_publications(storage) as publications,
         LandscapeState(state_path(storage)) as state,
@@ -390,16 +423,18 @@ def _build(output: Path | None, local: bool = False) -> int:
         # records today's counts; events are derived and simply rebuilt.
         from research_landscape import timeline
 
-        state.put_snapshot(
-            today,
-            [
-                (s.org, s.metric, s.value)
-                for s in timeline.snapshot(
-                    data, papers, state.open_candidates(), today, ai_ids, trials
-                )
-            ],
+        rows = [
+            (s.org, s.metric, s.value)
+            for s in timeline.snapshot(
+                data, papers, state.open_candidates(), today, ai_ids, trials
+            )
+        ]
+        if devices:
+            rows.append(("*", "fda_ai_devices_total", float(len(devices))))
+        state.put_snapshot(today, rows)
+        state.replace_events(
+            timeline.as_rows(timeline.events(data, papers, trials, org_devices))
         )
-        state.replace_events(timeline.as_rows(timeline.events(data, papers, trials)))
     target = output or storage.results(APPLICATION) / "index.html"
     target.parent.mkdir(parents=True, exist_ok=True)
     page = render(
@@ -409,6 +444,9 @@ def _build(output: Path | None, local: bool = False) -> int:
         local=local,
         trials=trials,
         trials_retrieved=trials_retrieved,
+        devices_per_year=fda_devices.per_year(devices, since=today.year - 5),
+        org_devices=org_devices,
+        devices_retrieved=devices_retrieved,
     )
     target.write_text(page, encoding="utf-8")
     print(target)

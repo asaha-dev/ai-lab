@@ -17,6 +17,7 @@ from typing import Literal
 from lab_industry.dataset import Dataset
 from lab_publications import Publication
 
+from research_landscape.fda_devices import Device
 from research_landscape.trials import Trial
 
 Precision = Literal["year", "month", "day"]
@@ -57,9 +58,23 @@ def events(
     data: Dataset,
     papers: Mapping[str, Sequence[Publication]],
     trials: Sequence[Trial] = (),
+    devices: Sequence[tuple[str, Device]] = (),
 ) -> list[Event]:
     """Every dated thing on the page, oldest first."""
     found: list[Event] = []
+    for org, device in devices:
+        found.append(
+            Event(
+                f"fda-device:{device.submission}",
+                device.decided.isoformat(),
+                "day",
+                "fda-device",
+                (org,),
+                f"FDA authorization: {device.name} ({device.company})",
+                device.url,
+                f"fda-ai-devices#{device.submission}",
+            )
+        )
     for trial in trials:
         if not trial.start:
             continue

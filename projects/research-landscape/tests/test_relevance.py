@@ -145,3 +145,44 @@ def test_ai_compounds_count() -> None:
     # Regression (rule version 2): "AI-enabled" and "LLM-based" were missed.
     assert relevance.hits("AI-enabled drug discovery with LLM-based agents") == 2
     assert relevance.hits("GenAI and non-AI tools") == 0  # still not inside words
+
+
+def test_ai_defined_as_something_else_does_not_count() -> None:
+    # Rule version 3: clinical papers define AI as other things.
+    assert relevance.hits("an aromatase inhibitor (AI) was given; AI therapy") == 0
+    assert relevance.hits("artificial intelligence (AI) and AI models") == 3
+    assert relevance.hits("an aromatase inhibitor (AI) and a neural network") == 1
+
+
+def test_pubmed_abstracts_fill_papers_stored_without_one(tmp_path: Path) -> None:
+    from research_landscape.fulltext import fetch_abstracts
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["db"] == "pubmed"
+        return httpx.Response(
+            200,
+            text="<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>11</PMID>"
+            "<Article><Abstract><AbstractText>We trained a deep learning model."
+            "</AbstractText></Abstract></Article></MedlineCitation></PubmedArticle>"
+            "<PubmedArticle><MedlineCitation><PMID>12</PMID></MedlineCitation>"
+            "</PubmedArticle></PubmedArticleSet>",
+        )
+
+    storage = LocalStorage(tmp_path)
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    papers = {
+        "a": Publication(
+            id="a", identifiers={Scheme.PMID: "11"}, title="Meeting abstract"
+        ),
+        "b": Publication(id="b", identifiers={Scheme.PMID: "12"}, title="Other"),
+        "c": Publication(
+            id="c", identifiers={Scheme.PMID: "13"}, title="t", abstract="x"
+        ),
+    }
+    assert relevance_run.needs_abstract(papers) == ["11", "12"]
+    done = fetch_abstracts(["11", "12"], storage, http, limiter=RateLimiter(0))
+    assert (done.with_body, done.requests) == (1, 1)
+    assert fetch_abstracts(["11", "12"], storage, http).requests == 0  # remembered
+    judged = relevance_run.judge_all(papers, storage)
+    assert (judged["a"].label, judged["a"].basis) == ("ai", "abstract")
+    assert judged["b"].label == "unknown"

@@ -48,7 +48,7 @@ Browsers resolve every `*.localhost` name to the local machine, so no hosts-file
 
 | Timer | When | Runs |
 | --- | --- | --- |
-| `research-landscape-weekly.timer` | Mondays 07:00 (up to 10 min later) | `research-landscape weekly`: back up the state database, refresh publications, monitor feeds, trials and relevance, rebuild the local page |
+| `research-landscape-weekly.timer` | Mondays 07:00 (up to 10 min later) | `research-landscape weekly`: back up the state database, refresh publications, monitor feeds, trials, FDA devices and relevance, rebuild the local page |
 | `research-landscape-discover.timer` | every four hours | `research-landscape deal discover`: scan press-release feeds for deal leads (the feeds show only their latest 20 entries) |
 
 Install by linking the units from the repository and enabling the timers:

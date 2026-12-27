@@ -118,6 +118,14 @@ dt { font-weight: 600; margin-top: .6rem; } dd { margin: 0; }
 {% for t in trials %}<tr><td>{{ org_link(t.org, data.orgs[t.org].name) if t.org in data.orgs else t.lead_sponsor }}</td><td><a href="{{ t.url }}">{{ t.nct_id }}</a> {{ t.title }}</td><td>{{ t.phase_label }}</td><td>{{ t.status | replace("_", " ") | lower }}</td><td>{{ t.start }}</td><td>{{ t.conditions | join(", ") }}</td><td>{{ t.last_update }}</td></tr>
 {% endfor %}</tbody></table></div>{% endif %}</section>
 <section id="regulation"><h1>Regulation</h1>
+{% if devices_per_year %}<h2>FDA authorizations of AI-enabled medical devices</h2>
+<p class="muted">From the FDA's <a href="https://www.fda.gov/medical-devices/software-medical-device-samd/artificial-intelligence-enabled-medical-devices">list of AI-enabled medical devices</a>, retrieved {{ devices_retrieved }}. The FDA notes the list is not comprehensive.</p>
+<table><thead><tr><th>Year</th><th>Devices authorized</th></tr></thead><tbody>
+{% for year, n in devices_per_year %}<tr><td>{{ year }}</td><td>{{ n }}</td></tr>
+{% endfor %}</tbody></table>
+{% if org_devices %}<h3>Devices from tracked organisations</h3><ul>
+{% for org, d in org_devices %}<li>{{ d.decided }}: {{ d.name }} ({{ org_link(org, data.orgs[org].name) }}, {{ d.submission }}, {{ d.panel }})</li>
+{% endfor %}</ul>{% endif %}{% endif %}
 {% for e in regulatory %}<h3>{{ e.title }} <small>{{ e.announced }} · {{ e.regulators | join(", ") | upper }}</small></h3><p>{{ e.summary }}<br>{{ provenance(e) }}</p>
 {% endfor %}</section>
 {% for o in orgs %}
