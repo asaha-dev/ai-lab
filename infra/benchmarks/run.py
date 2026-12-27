@@ -110,7 +110,7 @@ def main():
     )
     args = parser.parse_args()
     output = args.output.resolve()
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[2]
     if output == repo or repo in output.parents:
         parser.error("Output must be outside the repository")
     output.mkdir(parents=True, exist_ok=True)

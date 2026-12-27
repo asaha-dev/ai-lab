@@ -1,0 +1,26 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: inference-smoke-test
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-l4
+      containers:
+        - name: inference
+          image: INFERENCE_IMAGE
+          env:
+            - name: MODEL_ID
+              value: Qwen/Qwen2.5-1.5B-Instruct
+          resources:
+            requests:
+              cpu: "4"
+              memory: 16Gi
+              ephemeral-storage: 10Gi
+            limits:
+              nvidia.com/gpu: "1"
